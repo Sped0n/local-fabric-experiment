@@ -108,6 +108,8 @@ static void stream_loop(void *arg)
     httpd_resp_set_type(s->req, "text/event-stream");
     httpd_resp_set_hdr(s->req, "Cache-Control", "no-store");
     esp_err_t err = notify(s, "subscriptions/acknowledged", s->ack);
+    free(s->ack);
+    s->ack = NULL;
     unsigned ticks = 0;
     while (err == ESP_OK) {
         vTaskDelay(pdMS_TO_TICKS(100));

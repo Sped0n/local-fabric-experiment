@@ -1,4 +1,5 @@
 #include "mcp.h"
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -111,7 +112,10 @@ static bool describe(cJSON *list, const tool_t *tool)
         return false;
     for (const arg_t *a = tool->args; a->name; a++) {
         if (!strcmp(a->name, "definition")) {
-            cJSON *definition = cJSON_Parse(rule_schema);
+            // The compiled-in schema is already JSON; no need to allocate its parsed tree per discovery.
+            cJSON *definition = cJSON_CreateRaw(rule_schema);
+            if (definition)
+                cJSON_Minify(definition->valuestring);
             if (!definition || !cJSON_AddItemToObject(props, a->name, definition)) {
                 cJSON_Delete(definition);
                 return false;
@@ -152,6 +156,15 @@ static esp_err_t list_items(httpd_req_t *r, const char *id, bool list_tools)
     esp_err_t err = mcp_result(r, id, out);
     cJSON_free(out);
     return err;
+}
+// JSON resources travel as MCP text. Allow room for escaped quotes without a second, exact-size copy.
+static char *quote_text(const char *s)
+{
+    size_t len = strlen(s);
+    if (len > INT_MAX / 2)
+        return NULL;
+    cJSON ref = {.type = cJSON_String, .valuestring = (char *)s};
+    return cJSON_PrintBuffered(&ref, (int)(len + len / 4 + 8), false);
 }
 static esp_err_t read_resource(httpd_req_t *r, const char *id, const char *uri)
 {
@@ -198,18 +211,12 @@ static esp_err_t read_resource(httpd_req_t *r, const char *id, const char *uri)
 #endif
     if (!json)
         return mcp_unavailable(r);
-    cJSON *text = cJSON_CreateStringReference(json);
-    char *quoted = text ? cJSON_PrintUnformatted(text) : NULL, *result = NULL;
-    cJSON_Delete(text);
+    char *quoted = quote_text(json);
     free(json);
-    if (quoted)
-        asprintf(&result,
-                 "{\"resultType\":\"complete\"," MCP_CACHE
-                 ",\"contents\":[{\"uri\":\"%s\",\"mimeType\":\"application/json\",\"text\":%s}]}",
-                 uri, quoted);
+    const char *parts[] = {"{\"resultType\":\"complete\"," MCP_CACHE ",\"contents\":[{\"uri\":\"", uri,
+                           "\",\"mimeType\":\"application/json\",\"text\":", quoted, "}]}"};
+    esp_err_t err = mcp_result_parts(r, id, parts, sizeof(parts) / sizeof(parts[0]));
     cJSON_free(quoted);
-    esp_err_t err = mcp_result(r, id, result);
-    free(result);
     return err;
 }
 static bool valid_args(const tool_t *tool, const cJSON *args)
@@ -271,21 +278,17 @@ static esp_err_t call_tool(httpd_req_t *r, const char *id, const char *name, con
         }
     }
 #endif
-    cJSON *text = cJSON_CreateStringReference(
-        err == ESP_OK       ? (json                                                       ? json
-                                   : (tool->rule || !strcmp(name, "device.set_identity")) ? "committed"
-                                                                                          : "accepted")
-            : diagnostic[0] ? diagnostic
-                            : esp_err_to_name(err));
-    char *quoted = text ? cJSON_PrintUnformatted(text) : NULL, *result = NULL;
-    cJSON_Delete(text);
+    const char *message = err == ESP_OK ? (json                                                       ? json
+                                               : (tool->rule || !strcmp(name, "device.set_identity")) ? "committed"
+                                                                                                      : "accepted")
+        : diagnostic[0]                 ? diagnostic
+                                        : esp_err_to_name(err);
+    char *quoted = quote_text(message);
     free(json);
-    if (quoted)
-        asprintf(&result, "{\"resultType\":\"complete\",\"isError\":%s,\"content\":[{\"type\":\"text\",\"text\":%s}]}",
-                 err == ESP_OK ? "false" : "true", quoted);
+    const char *parts[] = {"{\"resultType\":\"complete\",\"isError\":", err == ESP_OK ? "false" : "true",
+                           ",\"content\":[{\"type\":\"text\",\"text\":", quoted, "}]}"};
+    err = mcp_result_parts(r, id, parts, sizeof(parts) / sizeof(parts[0]));
     cJSON_free(quoted);
-    err = mcp_result(r, id, result);
-    free(result);
     return err;
 }
 esp_err_t mcp_catalog_request(httpd_req_t *r, const char *id, const char *method, const cJSON *params)

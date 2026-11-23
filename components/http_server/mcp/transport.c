@@ -9,27 +9,53 @@ esp_err_t mcp_unavailable(httpd_req_t *req)
     httpd_resp_set_status(req, "503 Service Unavailable");
     return httpd_resp_sendstr(req, "MCP capacity exhausted");
 }
-static esp_err_t reply(httpd_req_t *r, const char *id, const char *key, const char *value)
+static esp_err_t reply(httpd_req_t *r, const char *id, const char *key, const char *const parts[], size_t count)
 {
-    char *body = NULL;
-    if (!value || asprintf(&body, "{\"jsonrpc\":\"2.0\",\"id\":%s,\"%s\":%s}", id, key, value) < 0)
+    const char *prefix = "{\"jsonrpc\":\"2.0\",\"id\":%s,\"%s\":";
+    int head = snprintf(NULL, 0, prefix, id, key);
+    if (head < 0)
         return mcp_unavailable(r);
+    size_t size = (size_t)head + 2; // Closing brace and terminator.
+    for (size_t i = 0; i < count; ++i) {
+        if (!parts[i])
+            return mcp_unavailable(r);
+        size_t len = strlen(parts[i]);
+        if (len > SIZE_MAX - size)
+            return mcp_unavailable(r);
+        size += len;
+    }
+    char *body = malloc(size);
+    if (!body)
+        return mcp_unavailable(r);
+    snprintf(body, head + 1, prefix, id, key);
+    char *tail = body + head;
+    for (size_t i = 0; i < count; ++i) {
+        size_t len = strlen(parts[i]);
+        memcpy(tail, parts[i], len);
+        tail += len;
+    }
+    memcpy(tail, "}", 2);
     httpd_resp_set_type(r, "application/json");
     httpd_resp_set_hdr(r, "Cache-Control", "no-store");
-    esp_err_t err = httpd_resp_sendstr(r, body);
+    esp_err_t err = httpd_resp_send(r, body, size - 1);
     free(body);
     return err;
 }
 esp_err_t mcp_result(httpd_req_t *r, const char *id, const char *result)
 {
-    return reply(r, id, "result", result);
+    return reply(r, id, "result", &result, 1);
+}
+esp_err_t mcp_result_parts(httpd_req_t *r, const char *id, const char *const parts[], size_t count)
+{
+    return reply(r, id, "result", parts, count);
 }
 esp_err_t mcp_error(httpd_req_t *r, const char *id, int code, const char *message)
 {
     char error[180]; // Messages here are static, not request data.
     snprintf(error, sizeof(error), "{\"code\":%d,\"message\":\"%s\"}", code, message);
     httpd_resp_set_status(r, code == -32601 ? "404 Not Found" : "400 Bad Request");
-    return reply(r, id, "error", error);
+    const char *part = error;
+    return reply(r, id, "error", &part, 1);
 }
 static bool matches(httpd_req_t *r, const char *header, const char *expected, bool encoded)
 {
@@ -70,7 +96,8 @@ static esp_err_t dispatch(httpd_req_t *r, const cJSON *obj, const char *id)
                      requested);
         cJSON_free(requested);
         httpd_resp_set_status(r, "400 Bad Request");
-        esp_err_t err = reply(r, id, "error", error);
+        const char *part = error;
+        esp_err_t err = reply(r, id, "error", &part, 1);
         free(error);
         return err;
     }
