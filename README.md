@@ -1,6 +1,6 @@
 # Local Fabric
 
-Local Matter controller prototype for ESP32-S31. `examples/demo` runs the controller, HTTP server, SolidJS UI, and UART console on the board. `components/local_fabric` owns commissioning, stable logical device IDs, committed Matter reports, and optional Lua automation. See the [supported cluster contracts](components/local_fabric/data_model/SCHEMA.md).
+Local Matter controller prototype for ESP32-S31. `examples/demo` runs the controller, HTTP server, SolidJS UI, and UART console on the board. `components/local_fabric` owns commissioning, stable logical device IDs, committed Matter reports, and optional Lua automation. See the [supported cluster contracts](components/local_fabric/manager/data_model/SCHEMA.md).
 
 ## Run on the board
 

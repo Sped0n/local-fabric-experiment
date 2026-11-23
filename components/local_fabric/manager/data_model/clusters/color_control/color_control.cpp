@@ -408,13 +408,15 @@ esp_err_t encode_json(const data_model::cluster_state *storage, cJSON *propertie
         ESP_RETURN_ON_ERROR(
             json::number_property(properties, "saturation_percent", saturation_to_json(state_bytes), "percent", 0, 100),
             "color_control", "encode saturation");
-        cJSON *arguments = json::add_action(actions, "set_color");
-        if (!arguments)
-            return ESP_ERR_NO_MEM;
-        ESP_RETURN_ON_ERROR(json::add_integer_argument(arguments, "hue_degrees", 0, 359, "degrees"), "color_control",
-                            "encode hue argument");
-        ESP_RETURN_ON_ERROR(json::add_integer_argument(arguments, "saturation_percent", 0, 100, "percent"),
-                            "color_control", "encode saturation argument");
+        if (actions) {
+            cJSON *arguments = json::add_action(actions, "set_color");
+            if (!arguments)
+                return ESP_ERR_NO_MEM;
+            ESP_RETURN_ON_ERROR(json::add_integer_argument(arguments, "hue_degrees", 0, 359, "degrees"),
+                                "color_control", "encode hue argument");
+            ESP_RETURN_ON_ERROR(json::add_integer_argument(arguments, "saturation_percent", 0, 100, "percent"),
+                                "color_control", "encode saturation argument");
+        }
     }
     if (supports_temperature(state_bytes)) {
         const auto &color = *static_cast<const state *>(state_bytes);
@@ -424,12 +426,14 @@ esp_err_t encode_json(const data_model::cluster_state *storage, cJSON *propertie
         ESP_RETURN_ON_ERROR(json::number_property(properties, "color_temperature_kelvin",
                                                   temperature_to_json(state_bytes), "kelvin", minimum, maximum),
                             "color_control", "encode temperature");
-        cJSON *arguments = json::add_action(actions, "set_color_temperature");
-        if (!arguments)
-            return ESP_ERR_NO_MEM;
-        ESP_RETURN_ON_ERROR(
-            json::add_integer_argument(arguments, "color_temperature_kelvin", minimum, maximum, "kelvin"),
-            "color_control", "encode temperature argument");
+        if (actions) {
+            cJSON *arguments = json::add_action(actions, "set_color_temperature");
+            if (!arguments)
+                return ESP_ERR_NO_MEM;
+            ESP_RETURN_ON_ERROR(
+                json::add_integer_argument(arguments, "color_temperature_kelvin", minimum, maximum, "kelvin"),
+                "color_control", "encode temperature argument");
+        }
     }
     return ESP_OK;
 }

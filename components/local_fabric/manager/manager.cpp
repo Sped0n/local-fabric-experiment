@@ -218,10 +218,11 @@ struct property_copy {
 };
 esp_err_t encode_property(const property_copy &copy, const char *key, cJSON **out)
 {
-    cJSON *props = cJSON_CreateObject(), *actions = cJSON_CreateObject();
-    esp_err_t err = props && actions ? copy.adapter->encode_json(&copy.state, props, actions) : ESP_ERR_NO_MEM;
+    cJSON props{};
+    props.type = cJSON_Object;
+    esp_err_t err = copy.adapter->encode_json(&copy.state, &props, nullptr);
     if (err == ESP_OK) {
-        *out = cJSON_DetachItemFromObjectCaseSensitive(props, key);
+        *out = cJSON_DetachItemFromObjectCaseSensitive(&props, key);
         if (!*out)
             err = ESP_ERR_NOT_FOUND;
         else if (!copy.online) {
@@ -233,8 +234,7 @@ esp_err_t encode_property(const property_copy &copy, const char *key, cJSON **ou
             }
         }
     }
-    cJSON_Delete(props);
-    cJSON_Delete(actions);
+    cJSON_Delete(props.child);
     return err;
 }
 } // namespace
@@ -289,10 +289,29 @@ esp_err_t fabric_manager_property(fabric_manager_handle_t m, const fabric_proper
     esp_err_t err = read_properties(m, &p, 1, out, nullptr, &copy);
     return err == ESP_OK && !*out ? ESP_ERR_NOT_FOUND : err;
 }
+static esp_err_t full_state_json(fabric_manager_handle_t manager, bool detailed, char **out)
+{
+    // Keep one report-consistent view; topology and immutable adapter metadata can outlive the lock.
+    data_model::device_set snapshot{};
+    esp_err_t err;
+    {
+        data_model::lock_guard lock(manager->state_mutex);
+        err = data_model::model::snapshot(manager->set, &snapshot);
+    }
+    *out = nullptr;
+    if (err != ESP_OK)
+        return err;
+    *out = detailed ? data_model::json::list(snapshot, true) : data_model::json::devices(snapshot, FABRIC_DEVICE_STATE);
+    data_model::model::free(&snapshot);
+    return *out ? ESP_OK : ESP_ERR_NO_MEM;
+}
+
 esp_err_t fabric_manager_devices_json(fabric_manager_handle_t manager, fabric_device_view_t view, char **out)
 {
     if (!manager || !out || (view != FABRIC_DEVICE_METADATA && view != FABRIC_DEVICE_STATE))
         return ESP_ERR_INVALID_ARG;
+    if (view == FABRIC_DEVICE_STATE)
+        return full_state_json(manager, false, out);
     data_model::lock_guard lock(manager->state_mutex);
     *out = data_model::json::devices(manager->set, view);
     return *out ? ESP_OK : ESP_ERR_NO_MEM;
@@ -301,9 +320,7 @@ esp_err_t fabric_manager_snapshot_json(fabric_manager_handle_t manager, char **o
 {
     if (!manager || !out)
         return ESP_ERR_INVALID_ARG;
-    data_model::lock_guard lock(manager->state_mutex);
-    *out = data_model::json::list(manager->set, true);
-    return *out ? ESP_OK : ESP_ERR_NO_MEM;
+    return full_state_json(manager, true, out);
 }
 esp_err_t fabric_manager_list_devices_json(fabric_manager_handle_t manager, char **out_json)
 {

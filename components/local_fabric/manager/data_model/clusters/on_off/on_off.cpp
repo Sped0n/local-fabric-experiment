@@ -36,6 +36,8 @@ esp_err_t encode_json(const data_model::cluster_state *storage, cJSON *propertie
     ESP_RETURN_ON_ERROR(json::add_property(properties, "on", "boolean",
                                            current.reported ? cJSON_CreateBool(current.value) : cJSON_CreateNull()),
                         "on_off", "encode property");
+    if (!actions)
+        return ESP_OK;
     cJSON *arguments = json::add_action(actions, "set");
     if (!arguments)
         return ESP_ERR_NO_MEM;

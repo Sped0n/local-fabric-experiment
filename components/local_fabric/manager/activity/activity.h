@@ -5,16 +5,15 @@
 #include <time.h>
 
 #define DEVICE_ACTIVITY_CAPACITY CONFIG_FABRIC_DEVICE_ACTIVITY_CAPACITY
-// Only cluster points into a static adapter. No JSON or device storage is borrowed.
+// Schema strings have static adapter lifetime. Device-reported values are owned.
 typedef struct {
     int64_t uptime_ms;
     time_t wall;
-    const char *cluster;
+    const char *cluster, *property, *unit;
     uint32_t device;
     uint16_t endpoint;
     uint8_t type;
     bool truncated;
-    char property[FABRIC_MANAGER_MEMBER_KEY_MAX], unit[12];
     union {
         double number;
         char text[40];

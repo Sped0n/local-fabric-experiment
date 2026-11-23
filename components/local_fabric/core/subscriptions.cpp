@@ -126,16 +126,19 @@ esp_err_t core_subscriptions_start(fabric_core_handle_t core)
     return ESP_OK;
 }
 
+void core_subscription_stop_node(core_node *node)
+{
+    if (node->subscription) {
+        node->subscription->stop();
+        chip::Platform::Delete(node->subscription);
+        node->subscription = nullptr;
+    }
+}
+
 void core_subscriptions_stop(fabric_core_handle_t core)
 {
-    for (size_t i = 0; i < core->node_count; ++i) {
-        auto &subscription = core->nodes[i].subscription;
-        if (subscription) {
-            subscription->stop();
-            chip::Platform::Delete(subscription);
-            subscription = nullptr;
-        }
-    }
+    for (size_t i = 0; i < core->node_count; ++i)
+        core_subscription_stop_node(&core->nodes[i]);
 }
 
 esp_err_t core_subscription_retry(fabric_core_handle_t core, core_node *node)

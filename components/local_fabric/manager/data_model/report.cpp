@@ -12,6 +12,8 @@
 #include <app-common/zap-generated/cluster-objects.h>
 #include <app/data-model/Decode.h>
 
+#include <algorithm>
+#include <utility>
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
@@ -296,6 +298,20 @@ data_model::reported_cluster *get_report_cluster(fabric_manager_handle_t manager
         transaction.overflowed = true;
         return nullptr;
     }
+    if (transaction.cluster_count == transaction.cluster_capacity) {
+        const size_t capacity = std::min<size_t>(2 * transaction.cluster_capacity, MANAGER_REPORT_CLUSTERS_MAX);
+        auto *larger = new (std::nothrow) data_model::reported_cluster[capacity]{};
+        if (!larger) {
+            transaction.overflowed = true; // Never commit a partial report.
+            return nullptr;
+        }
+        for (size_t i = 0; i < transaction.cluster_count; ++i)
+            larger[i] = std::move(transaction.clusters[i]);
+        if (transaction.clusters != transaction.local_clusters)
+            delete[] transaction.clusters;
+        transaction.clusters = larger;
+        transaction.cluster_capacity = capacity;
+    }
     auto &cluster = transaction.clusters[transaction.cluster_count++];
     cluster.endpoint_id = endpoint_id;
     cluster.adapter_index = static_cast<uint8_t>(index);
@@ -355,7 +371,7 @@ data_model::report *take_report(fabric_manager_handle_t manager, uint64_t node_i
 }
 
 // Snapshots may reorder surviving devices. Compare directory entries by stable ID, not array position.
-static bool same_metadata(const data_model::device_set &a, const data_model::device_set &b)
+static bool same_identities(const data_model::device_set &a, const data_model::device_set &b)
 {
     if (a.device_count != b.device_count)
         return false;
@@ -366,7 +382,8 @@ static bool same_metadata(const data_model::device_set &a, const data_model::dev
         if (j == b.device_count)
             return false;
         const auto &y = b.devices[j];
-        if (strcmp(x.type, y.type) || strcmp(x.name, y.name) || strcmp(x.room, y.room))
+        if (x.node_id != y.node_id || x.root_endpoint_id != y.root_endpoint_id || strcmp(x.type, y.type) ||
+            strcmp(x.name, y.name) || strcmp(x.room, y.room))
             return false;
     }
     return true;
@@ -377,8 +394,10 @@ esp_err_t commit_snapshot(fabric_manager_handle_t manager, const data_model::rep
     esp_err_t error = ESP_OK;
     {
         data_model::lock_guard lock(manager->state_mutex);
+        const auto previous_next_id = manager->next_device_id;
         error = data_model::model::replace_node(manager, transaction, &replacement);
-        if (error == ESP_OK) {
+        const bool identities_changed = error == ESP_OK && !same_identities(manager->set, replacement);
+        if (error == ESP_OK && (identities_changed || previous_next_id != manager->next_device_id)) {
             error = data_model::store::save(manager, replacement.devices, replacement.device_count,
                                             manager->next_device_id);
         }
@@ -386,11 +405,13 @@ esp_err_t commit_snapshot(fabric_manager_handle_t manager, const data_model::rep
             data_model::device_set previous = manager->set;
             manager->set = replacement;
             unsigned views = FABRIC_DEVICE_STATE; // Includes properties removed by this replacement.
-            if (!same_metadata(previous, replacement))
+            if (identities_changed)
                 views |= FABRIC_DEVICE_METADATA;
             manager_signal_changes(manager, views);
             replacement = {};
             data_model::model::free(&previous);
+        } else {
+            manager->next_device_id = previous_next_id;
         }
     }
     data_model::model::free(&replacement);

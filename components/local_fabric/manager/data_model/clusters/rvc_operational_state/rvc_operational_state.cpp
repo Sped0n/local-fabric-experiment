@@ -123,6 +123,8 @@ esp_err_t encode_json(const cluster_state *storage, cJSON *properties, cJSON *ac
             choices[count++] = state_name(i < 4 ? i : i + 0x40 - 4);
     ESP_RETURN_ON_ERROR(json::set_enum_choices(properties, "state", cJSON_CreateStringArray(choices, count)),
                         "rvc_operational_state", "encode choices");
+    if (!actions)
+        return ESP_OK;
     if ((current.command_mask & 1 && !json::add_action(actions, "pause")) ||
         (current.command_mask & 2 && !json::add_action(actions, "resume")) ||
         (current.command_mask & 4 && !json::add_action(actions, "go_home"))) {

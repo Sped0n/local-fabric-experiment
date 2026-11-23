@@ -243,11 +243,13 @@ esp_err_t encode_json(const cluster_state *storage, cJSON *properties, cJSON *ac
             json::set_enum_choices(properties, "system_mode", cJSON_CreateStringArray(supported, count)), "thermostat",
             "encode choices");
         if (count) {
-            cJSON *arguments = json::add_action(actions, "set_mode");
-            if (!arguments)
-                return ESP_ERR_NO_MEM;
-            ESP_RETURN_ON_ERROR(json::add_string_argument(arguments, "mode", supported, count), "thermostat",
-                                "encode mode action");
+            if (actions) {
+                cJSON *arguments = json::add_action(actions, "set_mode");
+                if (!arguments)
+                    return ESP_ERR_NO_MEM;
+                ESP_RETURN_ON_ERROR(json::add_string_argument(arguments, "mode", supported, count), "thermostat",
+                                    "encode mode action");
+            }
         }
     } else {
         ESP_RETURN_ON_ERROR(json::add_property(properties, "system_mode", "enum", cJSON_CreateNull()), "thermostat",
@@ -257,7 +259,7 @@ esp_err_t encode_json(const cluster_state *storage, cJSON *properties, cJSON *ac
         ESP_RETURN_ON_ERROR(add_temperature(properties, "heating_setpoint_c", true, false, current.heating_setpoint),
                             "thermostat", "encode heating setpoint");
         double minimum = 0, maximum = 0;
-        if (setpoint_bounds(current, true, &minimum, &maximum)) {
+        if (actions && setpoint_bounds(current, true, &minimum, &maximum)) {
             cJSON *arguments = json::add_action(actions, "set_heating_setpoint");
             if (!arguments)
                 return ESP_ERR_NO_MEM;
@@ -269,7 +271,7 @@ esp_err_t encode_json(const cluster_state *storage, cJSON *properties, cJSON *ac
         ESP_RETURN_ON_ERROR(add_temperature(properties, "cooling_setpoint_c", true, false, current.cooling_setpoint),
                             "thermostat", "encode cooling setpoint");
         double minimum = 0, maximum = 0;
-        if (setpoint_bounds(current, false, &minimum, &maximum)) {
+        if (actions && setpoint_bounds(current, false, &minimum, &maximum)) {
             cJSON *arguments = json::add_action(actions, "set_cooling_setpoint");
             if (!arguments)
                 return ESP_ERR_NO_MEM;

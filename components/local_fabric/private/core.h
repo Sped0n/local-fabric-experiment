@@ -120,6 +120,7 @@ esp_err_t core_store_erase(fabric_core_handle_t core);
 esp_err_t core_subscriptions_start(fabric_core_handle_t core);
 /** Stops and releases all node subscriptions. */
 void core_subscriptions_stop(fabric_core_handle_t core);
+void core_subscription_stop_node(core_node *node);
 /** Starts the authoritative wildcard subscription for one node. */
 esp_err_t core_subscription_start_node(fabric_core_handle_t core, core_node *node);
 /** Retries one node subscription that is eligible for retry. */

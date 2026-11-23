@@ -304,36 +304,23 @@ public:
         esp_matter::lock::ScopedChipStackLock lock(portMAX_DELAY);
         esp_err_t error = core_from_chip_error(chip_error);
         if (error == ESP_OK || force) {
-            core_subscriptions_stop(core_);
-            size_t index = 0;
-            while (index < core_->node_count && core_->nodes[index].node_id != node_id_) {
-                ++index;
-            }
-            if (index == core_->node_count) {
+            auto *node = core_find_node(core_, node_id_);
+            if (!node) {
                 error = ESP_ERR_NOT_FOUND;
             } else {
-                for (size_t move = index + 1; move < core_->node_count; ++move) {
-                    core_->nodes[move - 1] = core_->nodes[move];
-                }
-                memset(&core_->nodes[core_->node_count - 1], 0, sizeof(core_->nodes[0]));
-                --core_->node_count;
-            }
-            if (error == ESP_OK || force) {
-                esp_err_t store_error = core_store_nodes(core_);
-                if (store_error != ESP_OK) {
-                    error = store_error;
-                } else {
-                    core_notify_node_set_changed(core_);
-                    if (force) {
-                        error = ESP_OK;
-                    }
-                }
-            }
-            bool restart = core_->lifecycle == CORE_RUNNING;
-            if (restart) {
-                esp_err_t restart_error = core_subscriptions_start(core_);
+                // Subscriptions retain node IDs, not array slots. Surviving handles stay live.
+                core_node removed = *node;
+                auto *last = &core_->nodes[--core_->node_count];
+                *node = *last;
+                error = core_store_nodes(core_);
                 if (error == ESP_OK) {
-                    error = restart_error;
+                    *last = {};
+                    core_subscription_stop_node(&removed);
+                    core_notify_node_set_changed(core_);
+                } else {
+                    *last = *node;
+                    *node = removed;
+                    ++core_->node_count;
                 }
             }
         }

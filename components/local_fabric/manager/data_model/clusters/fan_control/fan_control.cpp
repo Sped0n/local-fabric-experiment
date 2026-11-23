@@ -127,13 +127,15 @@ esp_err_t encode_json(const cluster_state *storage, cJSON *properties, cJSON *ac
                 supported[count++] = modes[value];
         ESP_RETURN_ON_ERROR(json::set_enum_choices(properties, "mode", cJSON_CreateStringArray(supported, count)),
                             "fan_control", "encode choices");
-        cJSON *arguments = json::add_action(actions, "set_mode");
-        if (!arguments)
-            return ESP_ERR_NO_MEM;
-        ESP_RETURN_ON_ERROR(json::add_string_argument(arguments, "mode", supported, count), "fan_control",
-                            "encode mode action");
+        if (actions) {
+            cJSON *arguments = json::add_action(actions, "set_mode");
+            if (!arguments)
+                return ESP_ERR_NO_MEM;
+            ESP_RETURN_ON_ERROR(json::add_string_argument(arguments, "mode", supported, count), "fan_control",
+                                "encode mode action");
+        }
     }
-    if (has_percent) {
+    if (actions && has_percent) {
         cJSON *arguments = json::add_action(actions, "set_percent");
         if (!arguments)
             return ESP_ERR_NO_MEM;

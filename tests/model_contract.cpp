@@ -5,6 +5,7 @@
 #include "esp_timer.h"
 #include "fabric_automation.h"
 #include "private/manager.h"
+#include "private/json.h"
 #include "private/utf8.h"
 #include "nvs_flash.h"
 #include <cassert>
@@ -70,6 +71,18 @@ extern "C" void app_main()
     char label[4];
     assert(!fabric_utf8_copy(label, sizeof(label), "光") && !strcmp(label, "光"));
     assert(fabric_utf8_copy(label, sizeof(label), "a光") && !strcmp(label, "a"));
+    // Grow mid-document while encoding an escaped string, without losing the preceding fields.
+    fabric_json_output_t output;
+    fabric_json_begin(&output, 8);
+    fabric_json_raw(&output, "[7,");
+    const char *quoted_label = "quote \" / slash \\ / newline\n / 光";
+    fabric_json_string(&output, quoted_label);
+    fabric_json_raw(&output, "]");
+    cJSON *decoded = cJSON_ParseWithOpts(output.data, nullptr, true);
+    assert(decoded && cJSON_GetArraySize(decoded) == 2 && cJSON_GetArrayItem(decoded, 0)->valueint == 7 &&
+           !strcmp(cJSON_GetStringValue(cJSON_GetArrayItem(decoded, 1)), quoted_label));
+    cJSON_Delete(decoded);
+    cJSON_free(output.data);
     cJSON *probe = cJSON_CreateString("external");
     char *printed = cJSON_PrintUnformatted(probe);
     assert(probe && esp_ptr_external_ram(probe) && esp_ptr_external_ram(probe->valuestring) &&
@@ -119,8 +132,18 @@ extern "C" void app_main()
     observed = {};
     ESP_ERROR_CHECK(fabric_manager_set_device_identity(&manager, id, "Barometer", "Office"));
     assert(!changes && !observed.views);
+    // Unchanged identities must not depend on NVS; a new identity must never publish on a failed save.
+    const auto saved_nvs = manager.nvs;
+    manager.nvs = 0;
+    const auto next_id = manager.next_device_id;
+    manager.set.devices[0].node_id = node + 1; // Snapshot now requires a new identity.
     update(&manager, 998, true);
-    assert(observed.views == FABRIC_DEVICE_STATE);
+    assert(manager.set.device_count == 1 && manager.set.devices[0].node_id == node + 1 &&
+           manager.next_device_id == next_id && !observed.views);
+    manager.set.devices[0].node_id = node;
+    update(&manager, 998, true);
+    assert(observed.views == FABRIC_DEVICE_STATE && manager.next_device_id == next_id);
+    manager.nvs = saved_nvs;
     auto sample = [&](uint32_t cluster, uint32_t attr, int16_t v, esp_err_t result = ESP_OK) {
         data_model::report_begin(nullptr, node, false, &manager);
         emit(&manager, cluster, attr, false, v);
@@ -146,6 +169,11 @@ extern "C" void app_main()
     assert(manager.activity.count == 3 && !strcmp(latest().property, "heating_setpoint_c"));
     sample(0x201, 0x1c, 0);
     assert(manager.activity.count == 4 && !strcmp(latest().value.text, "off"));
+    // A full-state reader can finish encoding its original view after a topology replacement.
+    data_model::device_set snapshot{};
+    ESP_ERROR_CHECK(data_model::model::snapshot(manager.set, &snapshot));
+    char *expected_state = nullptr;
+    ESP_ERROR_CHECK(fabric_manager_devices_json(&manager, FABRIC_DEVICE_STATE, &expected_state));
     // Only local temperature was primed; the old heating setpoint must not cross the subscription gap.
     data_model::report_begin(nullptr, node, true, &manager);
     emit(&manager, 0x001d, 1, true, 0);
@@ -153,6 +181,13 @@ extern "C" void app_main()
     emit(&manager, pressure, 0, false, 998);
     data_model::report_end(nullptr, node, ESP_OK, true, &manager);
     observed = {};
+    char *old_state = data_model::json::devices(snapshot, FABRIC_DEVICE_STATE), *new_state = nullptr;
+    ESP_ERROR_CHECK(fabric_manager_devices_json(&manager, FABRIC_DEVICE_STATE, &new_state));
+    assert(old_state && !strcmp(old_state, expected_state) && strcmp(new_state, expected_state));
+    fabric_manager_free_json(expected_state);
+    fabric_manager_free_json(old_state);
+    fabric_manager_free_json(new_state);
+    data_model::model::free(&snapshot);
     sample(0x201, 0x12, 2300);
     sample(0x45, 0, false);
     assert(manager.activity.count == 4 && observed.views == FABRIC_DEVICE_STATE);
@@ -175,7 +210,7 @@ extern "C" void app_main()
         ++direction;
     }
     cJSON_Delete(rows);
-    // Measure report commit only: TLV decoding and the report allocation have already completed.
+    // Include transaction allocation, decoding, commit and cleanup, not just the final model comparison.
     sample(0x201, 0x1c, 4);
     sample(0x201, 0x15, 500);
     sample(0x201, 0x16, 3000);
@@ -183,11 +218,11 @@ extern "C" void app_main()
         size_t peak = 0;
         int64_t elapsed = 0;
         for (int i = 0; i < 32; i++) {
-            data_model::report_begin(nullptr, node, false, &manager);
-            emit(&manager, cluster, 0, false, 2000 + (i % 2) * 10);
             ESP_ERROR_CHECK(heap_caps_monitor_local_minimum_free_size_start());
             const size_t start_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
             const int64_t start_us = esp_timer_get_time();
+            data_model::report_begin(nullptr, node, false, &manager);
+            emit(&manager, cluster, 0, false, 2000 + (i % 2) * 10);
             data_model::report_end(nullptr, node, ESP_OK, false, &manager);
             elapsed += esp_timer_get_time() - start_us;
             size_t low = heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM);
@@ -195,7 +230,7 @@ extern "C" void app_main()
                 peak = start_free - low;
             ESP_ERROR_CHECK(heap_caps_monitor_local_minimum_free_size_stop());
         }
-        ESP_LOGI("contract", "cluster 0x%04lx commit: avg %lld us, peak temporary PSRAM %u bytes",
+        ESP_LOGI("contract", "cluster 0x%04lx whole report: avg %lld us, peak temporary PSRAM %u bytes",
                  (unsigned long)cluster, (long long)(elapsed / 32), (unsigned)peak);
     }
     sample(0x45, 0, false); // Known false baseline for automation.
@@ -450,6 +485,20 @@ extern "C" void app_main()
     assert(!cJSON_GetArraySize(cJSON_GetObjectItem(index, "finished")));
     cJSON_Delete(index);
     fabric_automation_close(automation);
+    // In this isolated emulator partition, restore must distinguish an oversized record from allocator failure.
+    nvs_handle_t rules;
+    ESP_ERROR_CHECK(nvs_open_from_partition("rules", "automation", NVS_READWRITE, &rules));
+    char *oversized = static_cast<char *>(malloc(3074));
+    assert(oversized);
+    memset(oversized, 'x', 3073);
+    oversized[3073] = 0;
+    ESP_ERROR_CHECK(nvs_set_str(rules, "r2", oversized));
+    free(oversized);
+    ESP_ERROR_CHECK(nvs_commit(rules));
+    assert(fabric_automation_init(&manager, actions, 2, &automation) == ESP_ERR_INVALID_SIZE);
+    ESP_ERROR_CHECK(nvs_erase_key(rules, "r2"));
+    ESP_ERROR_CHECK(nvs_commit(rules));
+    nvs_close(rules);
     vSemaphoreDelete(notifications);
     vSemaphoreDelete(fired);
     ESP_LOGI("contract", "PASS: contact edge runs action without HTTP");

@@ -49,6 +49,8 @@ esp_err_t encode_json(const data_model::cluster_state *storage, cJSON *propertie
     cJSON *value = current.reported && !current.is_null ? cJSON_CreateNumber(percent) : cJSON_CreateNull();
     ESP_RETURN_ON_ERROR(json::number_property(properties, "level_percent", value, "percent", 0, 100), "level_control",
                         "encode property");
+    if (!actions)
+        return ESP_OK;
     cJSON *arguments = json::add_action(actions, "set_level");
     if (!arguments)
         return ESP_ERR_NO_MEM;

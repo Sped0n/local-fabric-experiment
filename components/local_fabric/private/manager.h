@@ -10,7 +10,7 @@
 #include "private/shared_json.h"
 #include "private/core.h"
 #include "fabric_manager.h"
-#include "../activity/activity.h"
+#include "manager/activity/activity.h"
 
 #include "cJSON.h"
 #include "nvs.h"
@@ -29,7 +29,7 @@
 #define MANAGER_NVS_KEY "state"
 #define MANAGER_DEVICE_TYPE_MAX 24U
 #define MANAGER_ENDPOINT_NAME_MAX 48U
-#define MANAGER_CLUSTER_STATE_MAX 160U
+#define MANAGER_CLUSTER_STATE_MAX 24U
 #define MANAGER_REPORT_CLUSTERS_MAX \
     (CONFIG_FABRIC_MANAGER_MAX_ENDPOINTS * CONFIG_FABRIC_MANAGER_MAX_CLUSTERS_PER_ENDPOINT)
 
@@ -72,7 +72,8 @@ using invoke_action_fn = esp_err_t (*)(fabric_core_handle_t core, uint64_t node_
 /**
  * One Matter cluster boundary. The decoder ignores unselected attributes with
  * CHIP_ERROR_NOT_FOUND. The encoder appends the complete public property and
- * action maps. The invoker validates the selected action and exact arguments.
+ * action maps; a null actions argument requests properties only. The invoker
+ * validates the selected action and exact arguments.
  */
 struct cluster_adapter {
     const char *key;
@@ -153,11 +154,23 @@ struct report {
     size_t device_type_count;
     relationship relationships[CONFIG_FABRIC_MANAGER_MAX_REPORT_RELATIONSHIPS];
     size_t relationship_count;
-    reported_cluster clusters[MANAGER_REPORT_CLUSTERS_MAX];
+    // Common deltas fit inline; larger transactions grow only up to the configured hard limit.
+    reported_cluster local_clusters[2];
+    reported_cluster *clusters = local_clusters;
     size_t cluster_count;
+    size_t cluster_capacity = 2;
     bool overflowed;
     bool descriptor_invalid;
     bool priming;
+
+    report() = default;
+    report(const report &) = delete;
+    report &operator=(const report &) = delete;
+    ~report()
+    {
+        if (clusters != local_clusters)
+            delete[] clusters;
+    }
 };
 
 struct group {
@@ -174,6 +187,8 @@ esp_err_t resolve(const report &value, group *groups, size_t *out_group_count, u
 } // namespace topology
 
 namespace model {
+// Caller holds the model lock. Release the independent snapshot with model::free().
+esp_err_t snapshot(const device_set &source, device_set *out);
 esp_err_t replace_node(fabric_manager_handle_t manager, const report &value, device_set *out_set);
 esp_err_t apply(fabric_manager_handle_t manager, const report &value, unsigned *views);
 esp_err_t retain_nodes(fabric_manager_handle_t manager, const uint64_t *node_ids, size_t node_count,
@@ -187,6 +202,7 @@ unsigned record_public_changes(device_activity_t *activity, uint32_t device_id, 
 char *devices(const device_set &set, fabric_device_view_t view);
 char *list(const device_set &set, bool detailed = false);
 char *detail(const device_set &set, const device &value);
+// Schema keys, types and units are static adapter strings; JSON may borrow them.
 esp_err_t add_property(cJSON *properties, const char *key, const char *type, cJSON *value, const char *unit = nullptr);
 esp_err_t number_property(cJSON *properties, const char *key, cJSON *value, const char *unit, double min, double max,
                           unsigned scale = 1);

@@ -22,6 +22,7 @@
 #include "freertos/task.h"
 #define SLOT_COUNT FABRIC_AUTOMATION_SLOTS
 #define LUA_BYTES (64 * 1024)
+#define RULE_BYTES_MAX 3072
 typedef struct {
     fabric_property_path_t path; // device == 0 is the local minute clock
     char name[24];
@@ -642,8 +643,8 @@ static bool valid_alias(const char *s)
 }
 static esp_err_t prepare(fabric_automation_t a, const char *body, bool validate, rule_t **out, char *msg, size_t size)
 {
-    if (strlen(body) > 3072) {
-        snprintf(msg, size, "rule exceeds 3072 bytes");
+    if (strlen(body) > RULE_BYTES_MAX) {
+        snprintf(msg, size, "rule exceeds %d bytes", RULE_BYTES_MAX);
         return ESP_ERR_INVALID_SIZE;
     }
     cJSON *def = cJSON_ParseWithOpts(body, NULL, true);
@@ -804,7 +805,11 @@ esp_err_t fabric_automation_init(fabric_manager_handle_t manager, const fabric_a
         }
         if (err != ESP_OK)
             break;
-        char *body = n <= 3073 ? heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+        if (n > RULE_BYTES_MAX + 1) { // NVS includes the string terminator.
+            err = ESP_ERR_INVALID_SIZE;
+            break;
+        }
+        char *body = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         err = body ? nvs_get_str(a->storage, name, body, &n) : ESP_ERR_NO_MEM;
         char msg[96];
         if (err == ESP_OK)

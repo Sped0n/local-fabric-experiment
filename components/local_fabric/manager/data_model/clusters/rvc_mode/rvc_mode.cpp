@@ -117,6 +117,8 @@ esp_err_t encode_json(const cluster_state *storage, cJSON *properties, cJSON *ac
         return ESP_OK;
     ESP_RETURN_ON_ERROR(json::set_enum_choices(properties, "mode", cJSON_Duplicate(modes, true)), "rvc_mode",
                         "encode choices");
+    if (!actions)
+        return ESP_OK;
     cJSON *arguments = json::add_action(actions, "set_mode");
     if (!arguments)
         return ESP_ERR_NO_MEM;

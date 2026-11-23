@@ -279,6 +279,20 @@ const data_model::cluster_adapter *data_model::find_cluster(uint32_t cluster_id)
     return nullptr;
 }
 
+esp_err_t data_model::model::snapshot(const device_set &source, device_set *out)
+{
+    esp_err_t err = allocate(*out, source.device_count, source.endpoint_count, source.cluster_count);
+    if (err != ESP_OK)
+        return err;
+    if (source.device_count)
+        memcpy(out->devices, source.devices, source.device_count * sizeof(device));
+    if (source.endpoint_count)
+        memcpy(out->endpoints, source.endpoints, source.endpoint_count * sizeof(endpoint));
+    for (size_t i = 0; i < source.cluster_count; ++i)
+        out->clusters[i] = source.clusters[i]; // Retain shared_json; a byte copy would borrow it.
+    return ESP_OK;
+}
+
 esp_err_t data_model::model::replace_node(fabric_manager_handle_t manager, const data_model::report &report,
                                           data_model::device_set *out_set)
 {

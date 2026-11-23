@@ -3,6 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+#include "private/json.h"
 #include "private/manager.h"
 
 #include <cmath>
@@ -17,9 +18,10 @@ struct cjson_delete {
 };
 using json_owner = std::unique_ptr<cJSON, cjson_delete>;
 
+// Schema field names are static adapter literals, never device-reported text.
 bool add_owned(cJSON *object, const char *key, json_owner value)
 {
-    if (!object || !key || !value || !cJSON_AddItemToObject(object, key, value.get())) {
+    if (!object || !key || !value || !cJSON_AddItemToObjectCS(object, key, value.get())) {
         return false;
     }
     (void)value.release();
@@ -29,7 +31,7 @@ bool add_owned(cJSON *object, const char *key, json_owner value)
 json_owner argument(const char *type)
 {
     json_owner value(cJSON_CreateObject());
-    if (!value || !add_owned(value.get(), "type", json_owner(cJSON_CreateString(type)))) {
+    if (!value || !add_owned(value.get(), "type", json_owner(cJSON_CreateStringReference(type)))) {
         return {};
     }
     return value;
@@ -40,26 +42,10 @@ json_owner numeric_argument(const char *type, double minimum, double maximum, co
     auto value = argument(type);
     if (!value || !add_owned(value.get(), "min", json_owner(cJSON_CreateNumber(minimum))) ||
         !add_owned(value.get(), "max", json_owner(cJSON_CreateNumber(maximum))) ||
-        (unit && !add_owned(value.get(), "unit", json_owner(cJSON_CreateString(unit))))) {
+        (unit && !add_owned(value.get(), "unit", json_owner(cJSON_CreateStringReference(unit))))) {
         return {};
     }
     return value;
-}
-
-bool add_metadata(cJSON *object, const device &value)
-{
-    return cJSON_AddStringToObject(object, "type", value.type) && cJSON_AddStringToObject(object, "name", value.name) &&
-        cJSON_AddStringToObject(object, "room", value.room);
-}
-cJSON *summary(const device &value)
-{
-    cJSON *object = cJSON_CreateObject();
-    if (!object || !cJSON_AddNumberToObject(object, "device_id", value.id) || !add_metadata(object, value) ||
-        !cJSON_AddBoolToObject(object, "online", value.online)) {
-        cJSON_Delete(object);
-        return nullptr;
-    }
-    return object;
 }
 
 cJSON *encode(const cluster_adapter &adapter, const cluster_state &state)
@@ -74,23 +60,36 @@ cJSON *encode(const cluster_adapter &adapter, const cluster_state &state)
     return object;
 }
 
+// Temporary encodings need only their children on the heap, not a serialized envelope.
+struct comparison_view {
+    cJSON properties{}, actions{};
+    comparison_view() { properties.type = actions.type = cJSON_Object; }
+    ~comparison_view()
+    {
+        cJSON_Delete(properties.child);
+        cJSON_Delete(actions.child);
+    }
+    comparison_view(const comparison_view &) = delete;
+    comparison_view &operator=(const comparison_view &) = delete;
+};
 } // namespace
 
 unsigned record_public_changes(device_activity_t *activity, uint32_t device_id, uint16_t endpoint_id,
                                const cluster_adapter &adapter, const cluster_state &before, const cluster_state &after)
 {
-    json_owner old_view(encode(adapter, before)), new_view(encode(adapter, after));
-    if (!old_view || !new_view)
+    comparison_view previous, current;
+    if (adapter.encode_json(&before, &previous.properties, &previous.actions) != ESP_OK ||
+        adapter.encode_json(&after, &current.properties, &current.actions) != ESP_OK)
         return FABRIC_DEVICE_STATE; // Keep state authoritative; readers can refresh.
-    if (cJSON_Compare(old_view.get(), new_view.get(), true))
+    if (cJSON_Compare(&previous.properties, &current.properties, true) &&
+        cJSON_Compare(&previous.actions, &current.actions, true))
         return 0;
     unsigned views = FABRIC_DEVICE_STATE; // Includes changed schema, available properties and command arguments.
-    const cJSON *old_properties = cJSON_GetObjectItemCaseSensitive(old_view.get(), "properties");
     const cJSON *p;
-    cJSON_ArrayForEach(p, cJSON_GetObjectItemCaseSensitive(new_view.get(), "properties"))
+    cJSON_ArrayForEach(p, &current.properties)
     {
-        const cJSON *old_value =
-            cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(old_properties, p->string), "value");
+        const cJSON *old_value = cJSON_GetObjectItemCaseSensitive(
+            cJSON_GetObjectItemCaseSensitive(&previous.properties, p->string), "value");
         const cJSON *value = cJSON_GetObjectItemCaseSensitive(p, "value");
         if (!old_value || cJSON_IsNull(old_value) || !value || cJSON_Compare(old_value, value, true))
             continue;
@@ -100,94 +99,111 @@ unsigned record_public_changes(device_activity_t *activity, uint32_t device_id, 
     return views;
 }
 
-static cJSON *detail_object(const device_set &set, const device &value);
+namespace {
+void id_key(fabric_json_output_t *out, uint32_t id)
+{
+    char key[16];
+    snprintf(key, sizeof(key), "\"%lu\":", (unsigned long)id);
+    fabric_json_raw(out, key);
+}
+void write_endpoints(fabric_json_output_t *out, const device_set &set, const device &d)
+{
+    fabric_json_raw(out, ",\"endpoints\":{");
+    for (size_t i = 0; out->data && i < d.endpoint_count; ++i) {
+        const auto &ep = set.endpoints[d.first_endpoint + i];
+        if (i)
+            fabric_json_raw(out, ",");
+        id_key(out, ep.endpoint_id);
+        fabric_json_raw(out, "{\"name\":");
+        fabric_json_string(out, ep.name);
+        fabric_json_raw(out, ",\"clusters\":{");
+        for (size_t j = 0; out->data && j < ep.cluster_count; ++j) {
+            const auto &cl = set.clusters[ep.first_cluster + j];
+            if (j)
+                fabric_json_raw(out, ",");
+            fabric_json_string(out, cl.adapter->key);
+            fabric_json_raw(out, ":");
+            json_owner value(encode(*cl.adapter, cl.state));
+            fabric_json_value(out, value.get());
+        }
+        fabric_json_raw(out, "}}");
+    }
+    fabric_json_raw(out, "}");
+}
+
+enum class view { metadata, state, summary, detail };
+void write_device(fabric_json_output_t *out, const device_set &set, const device &d, view fields)
+{
+    fabric_json_raw(out, "{");
+    if (fields == view::summary || fields == view::detail) {
+        fabric_json_raw(out, "\"device_id\":");
+        fabric_json_number(out, d.id);
+        fabric_json_raw(out, ",");
+    }
+    if (fields != view::state) {
+        fabric_json_raw(out, "\"type\":");
+        fabric_json_string(out, d.type);
+        fabric_json_raw(out, ",\"name\":");
+        fabric_json_string(out, d.name);
+        fabric_json_raw(out, ",\"room\":");
+        fabric_json_string(out, d.room);
+    }
+    if (fields != view::metadata) {
+        if (fields != view::state)
+            fabric_json_raw(out, ",");
+        fabric_json_raw(out, d.online ? "\"online\":true" : "\"online\":false");
+        if (fields != view::summary)
+            write_endpoints(out, set, d);
+    }
+    fabric_json_raw(out, "}");
+}
+} // namespace
 
 char *list(const device_set &set, bool detailed)
 {
-    cJSON *root = cJSON_CreateObject();
-    cJSON *devices = root ? cJSON_AddArrayToObject(root, "devices") : nullptr;
-    if (!devices) {
-        cJSON_Delete(root);
-        return nullptr;
+    fabric_json_output_t out;
+    fabric_json_begin(&out, 32 + set.device_count * 100);
+    fabric_json_raw(&out, "{\"devices\":[");
+    for (size_t i = 0; out.data && i < set.device_count; ++i) {
+        if (i)
+            fabric_json_raw(&out, ",");
+        write_device(&out, set, set.devices[i], detailed ? view::detail : view::summary);
     }
-    for (size_t index = 0; index < set.device_count; ++index) {
-        cJSON *item = detailed ? detail_object(set, set.devices[index]) : summary(set.devices[index]);
-        if (!item || !cJSON_AddItemToArray(devices, item)) {
-            cJSON_Delete(item);
-            cJSON_Delete(root);
-            return nullptr;
-        }
-    }
-    char *text = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
-    return text;
+    fabric_json_raw(&out, "]}");
+    return out.data;
 }
-
-static bool add_endpoints(cJSON *root, const device_set &set, const device &value)
+char *devices(const device_set &set, fabric_device_view_t which)
 {
-    cJSON *endpoints = cJSON_AddObjectToObject(root, "endpoints");
-    if (!endpoints)
-        return false;
-    for (size_t endpoint_offset = 0; endpoint_offset < value.endpoint_count; ++endpoint_offset) {
-        const auto &endpoint = set.endpoints[value.first_endpoint + endpoint_offset];
-        char endpoint_key[8] = {};
-        snprintf(endpoint_key, sizeof(endpoint_key), "%u", endpoint.endpoint_id);
-        cJSON *endpoint_json = cJSON_AddObjectToObject(endpoints, endpoint_key);
-        cJSON *clusters = endpoint_json ? cJSON_AddObjectToObject(endpoint_json, "clusters") : nullptr;
-        if (!endpoint_json || !cJSON_AddStringToObject(endpoint_json, "name", endpoint.name) || !clusters) {
-            return false;
-        }
-        for (size_t cluster_offset = 0; cluster_offset < endpoint.cluster_count; ++cluster_offset) {
-            const auto &cluster = set.clusters[endpoint.first_cluster + cluster_offset];
-            cJSON *cluster_json = encode(*cluster.adapter, cluster.state);
-            if (!cluster_json || !cJSON_AddItemToObject(clusters, cluster.adapter->key, cluster_json)) {
-                cJSON_Delete(cluster_json);
-                return false;
-            }
-        }
+    const bool state = which == FABRIC_DEVICE_STATE;
+    fabric_json_output_t out;
+    fabric_json_begin(&out, 32 + set.device_count * 80 + (state ? set.cluster_count * 240 : 0));
+    fabric_json_raw(&out, "{\"devices\":{");
+    for (size_t i = 0; out.data && i < set.device_count; ++i) {
+        if (i)
+            fabric_json_raw(&out, ",");
+        id_key(&out, set.devices[i].id);
+        write_device(&out, set, set.devices[i], state ? view::state : view::metadata);
     }
-    return true;
+    fabric_json_raw(&out, "}}");
+    return out.data;
 }
-char *devices(const device_set &set, fabric_device_view_t view)
-{
-    json_owner root(cJSON_CreateObject());
-    cJSON *map = cJSON_AddObjectToObject(root.get(), "devices");
-    if (!map)
-        return nullptr;
-    for (size_t i = 0; i < set.device_count; i++) {
-        const auto &d = set.devices[i];
-        char key[11];
-        snprintf(key, sizeof(key), "%lu", (unsigned long)d.id);
-        cJSON *row = cJSON_AddObjectToObject(map, key);
-        if (!row)
-            return nullptr;
-        if (view == FABRIC_DEVICE_METADATA) {
-            if (!add_metadata(row, d))
-                return nullptr;
-        } else if (!cJSON_AddBoolToObject(row, "online", d.online) || !add_endpoints(row, set, d))
-            return nullptr;
-    }
-    return cJSON_PrintUnformatted(root.get());
-}
-static cJSON *detail_object(const device_set &set, const device &value)
-{
-    json_owner root(summary(value));
-    return root && add_endpoints(root.get(), set, value) ? root.release() : nullptr;
-}
-
 char *detail(const device_set &set, const device &value)
 {
-    json_owner root(detail_object(set, value));
-    return root ? cJSON_PrintUnformatted(root.get()) : nullptr;
+    fabric_json_output_t out;
+    size_t clusters = 0;
+    for (size_t i = 0; i < value.endpoint_count; ++i) clusters += set.endpoints[value.first_endpoint + i].cluster_count;
+    fabric_json_begin(&out, 160 + clusters * 256);
+    write_device(&out, set, value, view::detail);
+    return out.data;
 }
 
 esp_err_t add_property(cJSON *properties, const char *key, const char *type, cJSON *value, const char *unit)
 {
     json_owner owned_value(value);
     json_owner property(cJSON_CreateObject());
-    if (!property || !cJSON_AddStringToObject(property.get(), "type", type) ||
+    if (!property || !add_owned(property.get(), "type", json_owner(cJSON_CreateStringReference(type))) ||
         !add_owned(property.get(), "value", std::move(owned_value)) ||
-        (unit && !add_owned(property.get(), "unit", json_owner(cJSON_CreateString(unit))))) {
+        (unit && !add_owned(property.get(), "unit", json_owner(cJSON_CreateStringReference(unit))))) {
         return ESP_ERR_NO_MEM;
     }
     return add_owned(properties, key, std::move(property)) ? ESP_OK : ESP_ERR_NO_MEM;
@@ -203,8 +219,9 @@ esp_err_t number_property(cJSON *properties, const char *key, cJSON *value, cons
     if (err != ESP_OK)
         return err;
     cJSON *p = cJSON_GetObjectItemCaseSensitive(properties, key);
-    return cJSON_AddNumberToObject(p, "min", min) && cJSON_AddNumberToObject(p, "max", max) &&
-            cJSON_AddNumberToObject(p, "step", 1.0 / scale)
+    return add_owned(p, "min", json_owner(cJSON_CreateNumber(min))) &&
+            add_owned(p, "max", json_owner(cJSON_CreateNumber(max))) &&
+            add_owned(p, "step", json_owner(cJSON_CreateNumber(1.0 / scale)))
         ? ESP_OK
         : ESP_ERR_NO_MEM;
 }
