@@ -3,7 +3,8 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-#include "fabric_manager_private.h"
+#include "private/manager.h"
+#include "private/properties.h"
 
 #include <cassert>
 #include <cstdio>
@@ -137,7 +138,7 @@ esp_err_t fabric_manager_create(fabric_core_handle_t core, fabric_manager_handle
         fabric_manager_delete(manager);
         return ESP_ERR_NO_MEM;
     }
-    esp_err_t error = nvs_open(FABRIC_MANAGER_NVS_NAMESPACE, NVS_READWRITE, &manager->nvs);
+    esp_err_t error = nvs_open(MANAGER_NVS_NAMESPACE, NVS_READWRITE, &manager->nvs);
     if (error != ESP_OK) {
         fabric_manager_delete(manager);
         return error;
@@ -240,7 +241,7 @@ esp_err_t encode_property(const property_copy &copy, const char *key, cJSON **ou
 static esp_err_t read_properties(fabric_manager_handle_t m, const fabric_property_path_t *const *paths, size_t count,
                                  cJSON **out, uint32_t *epochs, property_copy *copies)
 {
-    if (!m || !paths || !out || !count || count > FABRIC_MANAGER_PROPERTY_BATCH_MAX)
+    if (!m || !paths || !out || !count || count > MANAGER_PROPERTY_BATCH_MAX)
         return ESP_ERR_INVALID_ARG;
     for (size_t i = 0; i < count; i++)
         if (!paths[i])
@@ -274,19 +275,18 @@ static esp_err_t read_properties(fabric_manager_handle_t m, const fabric_propert
     }
     return ESP_OK;
 }
-esp_err_t fabric_manager_properties(fabric_manager_handle_t m, const fabric_property_path_t *const *paths, size_t count,
-                                    cJSON **out, uint32_t *epochs)
+esp_err_t manager_read_properties(fabric_manager_handle_t m, const fabric_property_path_t *const *paths, size_t count,
+                                  cJSON **out, uint32_t *epochs)
 {
-    property_copy copies[FABRIC_MANAGER_PROPERTY_BATCH_MAX]{};
+    property_copy copies[MANAGER_PROPERTY_BATCH_MAX]{};
     return read_properties(m, paths, count, out, epochs, copies);
 }
-esp_err_t fabric_manager_property(fabric_manager_handle_t m, const fabric_property_path_t *p, cJSON **out,
-                                  uint32_t *epoch)
+esp_err_t fabric_manager_property(fabric_manager_handle_t m, const fabric_property_path_t *p, cJSON **out)
 {
     if (!p)
         return ESP_ERR_INVALID_ARG;
     property_copy copy{};
-    esp_err_t err = read_properties(m, &p, 1, out, epoch, &copy);
+    esp_err_t err = read_properties(m, &p, 1, out, nullptr, &copy);
     return err == ESP_OK && !*out ? ESP_ERR_NOT_FOUND : err;
 }
 esp_err_t fabric_manager_devices_json(fabric_manager_handle_t manager, fabric_device_view_t view, char **out)
@@ -370,7 +370,7 @@ esp_err_t fabric_manager_set_device_identity(fabric_manager_handle_t manager, fa
 
 esp_err_t fabric_manager_invoke_action(fabric_manager_handle_t manager, fabric_manager_device_id_t device_id,
                                        uint16_t endpoint_id, const char *cluster_key, const char *action_key,
-                                       const char *arguments_json, fabric_core_request_completion_cb_t completion_cb,
+                                       const char *arguments_json, fabric_core_completion_cb_t completion_cb,
                                        void *user_ctx)
 {
     ESP_RETURN_ON_FALSE(manager && device_id != 0 && endpoint_id != 0 && cluster_key && action_key && arguments_json,
@@ -399,7 +399,7 @@ esp_err_t fabric_manager_invoke_action(fabric_manager_handle_t manager, fabric_m
 }
 
 esp_err_t fabric_manager_remove_device(fabric_manager_handle_t manager, fabric_manager_device_id_t device_id,
-                                       bool force, fabric_core_request_completion_cb_t completion_cb, void *user_ctx)
+                                       bool force, fabric_core_completion_cb_t completion_cb, void *user_ctx)
 {
     ESP_RETURN_ON_FALSE(manager && device_id != 0, ESP_ERR_INVALID_ARG, kTag, "invalid removal");
     uint64_t node_id = 0;

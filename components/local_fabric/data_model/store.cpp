@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-#include "fabric_manager_private.h"
+#include "private/manager.h"
 
 #include "esp_check.h"
 
@@ -27,7 +27,7 @@ struct store_record {
     fabric_manager_device_id_t device_id;
     uint64_t node_id;
     uint16_t root_endpoint_id;
-    char type[FABRIC_MANAGER_DEVICE_TYPE_MAX];
+    char type[MANAGER_DEVICE_TYPE_MAX];
     char name[FABRIC_MANAGER_NAME_MAX];
     char room[FABRIC_MANAGER_ROOM_MAX];
 };
@@ -85,7 +85,7 @@ esp_err_t data_model::store::load(fabric_manager_handle_t manager, data_model::d
     *out_device_count = 0;
 
     size_t size = 0;
-    esp_err_t error = nvs_get_blob(manager->nvs, FABRIC_MANAGER_NVS_KEY, nullptr, &size);
+    esp_err_t error = nvs_get_blob(manager->nvs, MANAGER_NVS_KEY, nullptr, &size);
     if (error == ESP_ERR_NVS_NOT_FOUND) {
         manager->next_device_id = 1;
         return ESP_OK;
@@ -95,7 +95,7 @@ esp_err_t data_model::store::load(fabric_manager_handle_t manager, data_model::d
 
     auto *bytes = static_cast<uint8_t *>(malloc(size));
     ESP_RETURN_ON_FALSE(bytes, ESP_ERR_NO_MEM, kTag, "allocate state");
-    error = nvs_get_blob(manager->nvs, FABRIC_MANAGER_NVS_KEY, bytes, &size);
+    error = nvs_get_blob(manager->nvs, MANAGER_NVS_KEY, bytes, &size);
     if (error != ESP_OK) {
         free(bytes);
         return error;
@@ -148,7 +148,7 @@ esp_err_t data_model::store::save(fabric_manager_handle_t manager, const data_mo
         free(bytes);
         return ESP_ERR_INVALID_ARG;
     }
-    esp_err_t error = nvs_set_blob(manager->nvs, FABRIC_MANAGER_NVS_KEY, bytes, size);
+    esp_err_t error = nvs_set_blob(manager->nvs, MANAGER_NVS_KEY, bytes, size);
     free(bytes);
     return error == ESP_OK ? nvs_commit(manager->nvs) : error;
 }

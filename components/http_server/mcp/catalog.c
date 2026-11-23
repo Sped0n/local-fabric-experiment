@@ -63,7 +63,7 @@ bool mcp_property_path(const char *uri, fabric_property_path_t *p)
 }
 esp_err_t mcp_get_property(const fabric_property_path_t *path, cJSON **prop)
 {
-    return fabric_manager_property(manager, path, prop, NULL);
+    return fabric_manager_property(manager, path, prop);
 }
 void mcp_catalog_init(fabric_manager_handle_t m, fabric_automation_t a)
 {

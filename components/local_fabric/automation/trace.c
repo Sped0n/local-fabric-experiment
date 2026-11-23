@@ -1,7 +1,7 @@
 #include "trace.h"
-#include "cJSON.h"
 #include "esp_timer.h"
-#include "fabric_utf8.h"
+#include "private/json.h"
+#include "private/utf8.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -46,8 +46,8 @@ esp_err_t automation_trace_json(const automation_trace_ring_t *h, uint32_t id, c
         if (id && r->start.id != id)
             continue;
         found = true;
-        cJSON *row = id ? root : cJSON_CreateObject();
-        ok = row && (id || cJSON_AddItemToArray(rows, row)) && record_json(row, r);
+        cJSON *row = id ? root : fabric_json_append_object(rows);
+        ok = row && record_json(row, r);
         if (id)
             break;
     }

@@ -28,7 +28,7 @@ struct state {
     uint8_t command_mask;
     uint16_t states;
 };
-static_assert(sizeof(state) <= FABRIC_MANAGER_CLUSTER_STATE_MAX);
+static_assert(sizeof(state) <= MANAGER_CLUSTER_STATE_MAX);
 
 const char *state_name(uint8_t value)
 {
@@ -132,7 +132,7 @@ esp_err_t encode_json(const cluster_state *storage, cJSON *properties, cJSON *ac
 }
 
 esp_err_t invoke_action(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id, const cluster_state *storage,
-                        const char *action, const cJSON *arguments, fabric_core_request_completion_cb_t completion_cb,
+                        const char *action, const cJSON *arguments, fabric_core_completion_cb_t completion_cb,
                         void *user_ctx)
 {
     if (!core || !action || !cJSON_IsObject(arguments) || arguments->child) {

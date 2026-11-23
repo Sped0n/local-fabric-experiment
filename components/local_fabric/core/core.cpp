@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-#include "fabric_core_private.h"
+#include "private/core.h"
 
 #include "esp_check.h"
 #include "esp_heap_caps.h"
@@ -18,29 +18,29 @@
 namespace {
 
 const char *const kTag = "fabric_core";
-portMUX_TYPE s_fabric_core_instance_lock = portMUX_INITIALIZER_UNLOCKED;
-bool s_fabric_core_instance_claimed;
+portMUX_TYPE s_core_instance_lock = portMUX_INITIALIZER_UNLOCKED;
+bool s_core_instance_claimed;
 
-bool fabric_core_claim_instance()
+bool core_claim_instance()
 {
     bool claimed = false;
-    portENTER_CRITICAL(&s_fabric_core_instance_lock);
-    if (!s_fabric_core_instance_claimed) {
-        s_fabric_core_instance_claimed = true;
+    portENTER_CRITICAL(&s_core_instance_lock);
+    if (!s_core_instance_claimed) {
+        s_core_instance_claimed = true;
         claimed = true;
     }
-    portEXIT_CRITICAL(&s_fabric_core_instance_lock);
+    portEXIT_CRITICAL(&s_core_instance_lock);
     return claimed;
 }
 
-void fabric_core_release_instance()
+void core_release_instance()
 {
-    portENTER_CRITICAL(&s_fabric_core_instance_lock);
-    s_fabric_core_instance_claimed = false;
-    portEXIT_CRITICAL(&s_fabric_core_instance_lock);
+    portENTER_CRITICAL(&s_core_instance_lock);
+    s_core_instance_claimed = false;
+    portEXIT_CRITICAL(&s_core_instance_lock);
 }
 
-bool fabric_core_called_from_chip_context()
+bool core_called_from_chip_context()
 {
     return chip::DeviceLayer::PlatformMgr().IsChipStackLockedByCurrentThread();
 }
@@ -53,7 +53,7 @@ esp_err_t fabric_core_create(const fabric_core_config_t *config, fabric_core_han
     ESP_RETURN_ON_FALSE(config->max_nodes > 0 &&
                             config->subscription_interval_s_min <= config->subscription_interval_s_max,
                         ESP_ERR_INVALID_ARG, kTag, "invalid configuration");
-    ESP_RETURN_ON_FALSE(fabric_core_claim_instance(), ESP_ERR_INVALID_STATE, kTag, "Matter controller already claimed");
+    ESP_RETURN_ON_FALSE(core_claim_instance(), ESP_ERR_INVALID_STATE, kTag, "Matter controller already claimed");
 
     *out_core = nullptr;
     auto *core = static_cast<fabric_core_handle_t>(
@@ -62,15 +62,15 @@ esp_err_t fabric_core_create(const fabric_core_config_t *config, fabric_core_han
         core = static_cast<fabric_core_handle_t>(calloc(1, sizeof(*core)));
     }
     if (core == nullptr) {
-        fabric_core_release_instance();
+        core_release_instance();
         return ESP_ERR_NO_MEM;
     }
 
     core->config = *config;
-    core->nodes = static_cast<fabric_core_node *>(
+    core->nodes = static_cast<core_node *>(
         heap_caps_calloc(config->max_nodes, sizeof(*core->nodes), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (core->nodes == nullptr) {
-        core->nodes = static_cast<fabric_core_node *>(calloc(config->max_nodes, sizeof(*core->nodes)));
+        core->nodes = static_cast<core_node *>(calloc(config->max_nodes, sizeof(*core->nodes)));
     }
     core->stop_event = xSemaphoreCreateBinary();
     if (core->nodes == nullptr || core->stop_event == nullptr) {
@@ -79,16 +79,16 @@ esp_err_t fabric_core_create(const fabric_core_config_t *config, fabric_core_han
         }
         free(core->nodes);
         free(core);
-        fabric_core_release_instance();
+        core_release_instance();
         return ESP_ERR_NO_MEM;
     }
 
-    esp_err_t error = nvs_open(FABRIC_CORE_NVS_NAMESPACE, NVS_READWRITE, &core->nvs);
+    esp_err_t error = nvs_open(CORE_NVS_NAMESPACE, NVS_READWRITE, &core->nvs);
     if (error == ESP_OK) {
-        error = fabric_core_store_load(core);
+        error = core_store_load(core);
     }
     if (error == ESP_OK) {
-        error = fabric_core_chip_start(core);
+        error = core_chip_start(core);
     }
     if (error != ESP_OK) {
         if (core->nvs != 0) {
@@ -97,7 +97,7 @@ esp_err_t fabric_core_create(const fabric_core_config_t *config, fabric_core_han
         vSemaphoreDelete(core->stop_event);
         free(core->nodes);
         free(core);
-        fabric_core_release_instance();
+        core_release_instance();
         return error;
     }
 
@@ -105,7 +105,7 @@ esp_err_t fabric_core_create(const fabric_core_config_t *config, fabric_core_han
     return ESP_OK;
 }
 
-fabric_core_node *fabric_core_find_node(fabric_core_handle_t core, uint64_t node_id)
+core_node *core_find_node(fabric_core_handle_t core, uint64_t node_id)
 {
     for (size_t index = 0; index < core->node_count; ++index) {
         if (core->nodes[index].node_id == node_id) {
@@ -115,10 +115,10 @@ fabric_core_node *fabric_core_find_node(fabric_core_handle_t core, uint64_t node
     return nullptr;
 }
 
-esp_err_t fabric_core_request_begin(fabric_core_handle_t core)
+esp_err_t core_request_begin(fabric_core_handle_t core)
 {
     esp_matter::lock::ScopedChipStackLock lock(portMAX_DELAY);
-    if (core->lifecycle != FABRIC_CORE_RUNNING) {
+    if (core->lifecycle != CORE_RUNNING) {
         return ESP_ERR_INVALID_STATE;
     }
     if (core->active_requests == UINT32_MAX) {
@@ -128,12 +128,12 @@ esp_err_t fabric_core_request_begin(fabric_core_handle_t core)
     return ESP_OK;
 }
 
-void fabric_core_request_end(fabric_core_handle_t core)
+void core_request_end(fabric_core_handle_t core)
 {
     esp_matter::lock::ScopedChipStackLock lock(portMAX_DELAY);
     assert(core->active_requests > 0);
     --core->active_requests;
-    if (core->lifecycle == FABRIC_CORE_STOPPING && core->active_requests == 0) {
+    if (core->lifecycle == CORE_STOPPING && core->active_requests == 0) {
         BaseType_t given = xSemaphoreGive(core->stop_event);
         assert(given == pdTRUE);
         (void)given;
@@ -143,18 +143,18 @@ void fabric_core_request_end(fabric_core_handle_t core)
 esp_err_t fabric_core_start(fabric_core_handle_t core)
 {
     ESP_RETURN_ON_FALSE(core, ESP_ERR_INVALID_ARG, kTag, "core is required");
-    ESP_RETURN_ON_FALSE(!fabric_core_called_from_chip_context(), ESP_ERR_INVALID_STATE, kTag,
+    ESP_RETURN_ON_FALSE(!core_called_from_chip_context(), ESP_ERR_INVALID_STATE, kTag,
                         "cannot start core from a CHIP callback");
 
     esp_matter::lock::ScopedChipStackLock lock(portMAX_DELAY);
-    if (core->lifecycle != FABRIC_CORE_STOPPED) {
+    if (core->lifecycle != CORE_STOPPED) {
         return ESP_ERR_INVALID_STATE;
     }
 
-    core->lifecycle = FABRIC_CORE_RUNNING;
-    esp_err_t error = fabric_core_subscriptions_start(core);
+    core->lifecycle = CORE_RUNNING;
+    esp_err_t error = core_subscriptions_start(core);
     if (error != ESP_OK) {
-        core->lifecycle = FABRIC_CORE_STOPPED;
+        core->lifecycle = CORE_STOPPED;
     }
     return error;
 }
@@ -162,20 +162,20 @@ esp_err_t fabric_core_start(fabric_core_handle_t core)
 esp_err_t fabric_core_stop(fabric_core_handle_t core)
 {
     ESP_RETURN_ON_FALSE(core, ESP_ERR_INVALID_ARG, kTag, "core is required");
-    ESP_RETURN_ON_FALSE(!fabric_core_called_from_chip_context(), ESP_ERR_INVALID_STATE, kTag,
+    ESP_RETURN_ON_FALSE(!core_called_from_chip_context(), ESP_ERR_INVALID_STATE, kTag,
                         "cannot stop core from a CHIP callback");
 
     bool wait_for_requests = false;
     {
         esp_matter::lock::ScopedChipStackLock lock(portMAX_DELAY);
-        if (core->lifecycle != FABRIC_CORE_RUNNING) {
+        if (core->lifecycle != CORE_RUNNING) {
             return ESP_ERR_INVALID_STATE;
         }
 
-        core->lifecycle = FABRIC_CORE_STOPPING;
+        core->lifecycle = CORE_STOPPING;
         wait_for_requests = core->active_requests != 0;
-        fabric_core_subscriptions_stop(core);
-        fabric_core_chip_stop(core);
+        core_subscriptions_stop(core);
+        core_chip_stop(core);
     }
 
     if (wait_for_requests) {
@@ -187,7 +187,7 @@ esp_err_t fabric_core_stop(fabric_core_handle_t core)
     {
         esp_matter::lock::ScopedChipStackLock lock(portMAX_DELAY);
         assert(core->active_requests == 0);
-        core->lifecycle = FABRIC_CORE_STOPPED;
+        core->lifecycle = CORE_STOPPED;
     }
     return ESP_OK;
 }
@@ -195,14 +195,14 @@ esp_err_t fabric_core_stop(fabric_core_handle_t core)
 esp_err_t fabric_core_delete(fabric_core_handle_t core)
 {
     ESP_RETURN_ON_FALSE(core, ESP_ERR_INVALID_ARG, kTag, "core is required");
-    ESP_RETURN_ON_FALSE(!fabric_core_called_from_chip_context(), ESP_ERR_INVALID_STATE, kTag,
+    ESP_RETURN_ON_FALSE(!core_called_from_chip_context(), ESP_ERR_INVALID_STATE, kTag,
                         "cannot delete core from a CHIP callback");
 
     bool can_delete = false;
     {
         esp_matter::lock::ScopedChipStackLock lock(portMAX_DELAY);
         can_delete =
-            core->lifecycle == FABRIC_CORE_STOPPED && core->active_requests == 0 && !core->model_listener_installed;
+            core->lifecycle == CORE_STOPPED && core->active_requests == 0 && !core->model_listener_installed;
     }
     ESP_RETURN_ON_FALSE(can_delete, ESP_ERR_INVALID_STATE, kTag, "core is active");
 
@@ -210,14 +210,14 @@ esp_err_t fabric_core_delete(fabric_core_handle_t core)
     vSemaphoreDelete(core->stop_event);
     free(core->nodes);
     free(core);
-    fabric_core_release_instance();
+    core_release_instance();
     return ESP_OK;
 }
 
 esp_err_t core_set_model_listener(fabric_core_handle_t core, const core_model_listener *listener)
 {
     ESP_RETURN_ON_FALSE(core && listener, ESP_ERR_INVALID_ARG, kTag, "model listener is required");
-    ESP_RETURN_ON_FALSE(!fabric_core_called_from_chip_context(), ESP_ERR_INVALID_STATE, kTag,
+    ESP_RETURN_ON_FALSE(!core_called_from_chip_context(), ESP_ERR_INVALID_STATE, kTag,
                         "cannot set listener from a CHIP callback");
 
     esp_matter::lock::ScopedChipStackLock lock(portMAX_DELAY);
@@ -232,7 +232,7 @@ esp_err_t core_set_model_listener(fabric_core_handle_t core, const core_model_li
 esp_err_t core_clear_model_listener(fabric_core_handle_t core, void *user_ctx)
 {
     ESP_RETURN_ON_FALSE(core, ESP_ERR_INVALID_ARG, kTag, "core is required");
-    ESP_RETURN_ON_FALSE(!fabric_core_called_from_chip_context(), ESP_ERR_INVALID_STATE, kTag,
+    ESP_RETURN_ON_FALSE(!core_called_from_chip_context(), ESP_ERR_INVALID_STATE, kTag,
                         "cannot clear listener from a CHIP callback");
 
     esp_matter::lock::ScopedChipStackLock lock(portMAX_DELAY);
@@ -244,11 +244,11 @@ esp_err_t core_clear_model_listener(fabric_core_handle_t core, void *user_ctx)
     return ESP_OK;
 }
 
-void fabric_core_private_notify_node_set_changed(fabric_core_handle_t core)
+void core_notify_node_set_changed(fabric_core_handle_t core)
 {
     esp_matter::lock::ScopedChipStackLock lock(portMAX_DELAY);
     const auto &listener = core->model_listener;
-    if (core->lifecycle == FABRIC_CORE_RUNNING && core->model_listener_installed && listener.node_set_changed)
+    if (core->lifecycle == CORE_RUNNING && core->model_listener_installed && listener.node_set_changed)
         listener.node_set_changed(core, listener.user_ctx);
 }
 
@@ -268,49 +268,49 @@ esp_err_t fabric_core_get_node_ids(fabric_core_handle_t core, uint64_t *node_ids
 }
 
 esp_err_t fabric_core_start_commissioning(fabric_core_handle_t core, const char *setup_code,
-                                          fabric_core_request_completion_cb_t completion_cb, void *user_ctx)
+                                          fabric_core_commission_cb_t completion_cb, void *user_ctx)
 {
     ESP_RETURN_ON_FALSE(core && setup_code, ESP_ERR_INVALID_ARG, kTag, "invalid commissioning request");
-    ESP_RETURN_ON_FALSE(strlen(setup_code) <= FABRIC_CORE_MAX_SETUP_CODE_LENGTH, ESP_ERR_INVALID_SIZE, kTag,
+    ESP_RETURN_ON_FALSE(strlen(setup_code) <= CORE_MAX_SETUP_CODE_LENGTH, ESP_ERR_INVALID_SIZE, kTag,
                         "setup code too long");
 
-    return fabric_core_chip_start_commissioning(core, setup_code, completion_cb, user_ctx);
+    return core_chip_start_commissioning(core, setup_code, completion_cb, user_ctx);
 }
 
 esp_err_t fabric_core_cancel_commissioning(fabric_core_handle_t core)
 {
     ESP_RETURN_ON_FALSE(core, ESP_ERR_INVALID_ARG, kTag, "core is required");
-    return fabric_core_chip_cancel_commissioning(core);
+    return core_chip_cancel_commissioning(core);
 }
 
 esp_err_t fabric_core_read_attribute(fabric_core_handle_t core, const fabric_core_attribute_path_t *path,
-                                     fabric_core_request_completion_cb_t completion_cb, void *user_ctx)
+                                     fabric_core_read_cb_t completion_cb, void *user_ctx)
 {
     ESP_RETURN_ON_FALSE(core && path, ESP_ERR_INVALID_ARG, kTag, "path is required");
-    return fabric_core_chip_read_attribute(core, path, completion_cb, user_ctx);
+    return core_chip_read_attribute(core, path, completion_cb, user_ctx);
 }
 
 esp_err_t fabric_core_write_attribute(fabric_core_handle_t core, const fabric_core_attribute_path_t *path,
                                       const fabric_core_value_t *value,
-                                      fabric_core_request_completion_cb_t completion_cb, void *user_ctx)
+                                      fabric_core_completion_cb_t completion_cb, void *user_ctx)
 {
     ESP_RETURN_ON_FALSE(core && path && value, ESP_ERR_INVALID_ARG, kTag, "path and value are required");
-    return fabric_core_chip_write_attribute(core, path, value, completion_cb, user_ctx);
+    return core_chip_write_attribute(core, path, value, completion_cb, user_ctx);
 }
 
 esp_err_t fabric_core_invoke_command(fabric_core_handle_t core, const fabric_core_command_path_t *path,
-                                     const char *arguments_json, fabric_core_request_completion_cb_t completion_cb,
+                                     const char *arguments_json, fabric_core_completion_cb_t completion_cb,
                                      void *user_ctx)
 {
     ESP_RETURN_ON_FALSE(core && path, ESP_ERR_INVALID_ARG, kTag, "path is required");
-    return fabric_core_chip_invoke_command(core, path, arguments_json ? arguments_json : "{}", completion_cb, user_ctx);
+    return core_chip_invoke_command(core, path, arguments_json ? arguments_json : "{}", completion_cb, user_ctx);
 }
 
 esp_err_t fabric_core_remove_node(fabric_core_handle_t core, uint64_t node_id, bool force,
-                                  fabric_core_request_completion_cb_t completion_cb, void *user_ctx)
+                                  fabric_core_completion_cb_t completion_cb, void *user_ctx)
 {
     ESP_RETURN_ON_FALSE(core && node_id, ESP_ERR_INVALID_ARG, kTag, "node id is required");
-    return fabric_core_chip_remove_node(core, node_id, force, completion_cb, user_ctx);
+    return core_chip_remove_node(core, node_id, force, completion_cb, user_ctx);
 }
 
 esp_err_t fabric_core_factory_reset(fabric_core_handle_t core)
@@ -320,10 +320,10 @@ esp_err_t fabric_core_factory_reset(fabric_core_handle_t core)
     bool stopped = false;
     {
         esp_matter::lock::ScopedChipStackLock lock(portMAX_DELAY);
-        stopped = core->lifecycle == FABRIC_CORE_STOPPED;
+        stopped = core->lifecycle == CORE_STOPPED;
     }
     ESP_RETURN_ON_FALSE(stopped, ESP_ERR_INVALID_STATE, kTag, "stop core first");
-    return fabric_core_store_erase(core);
+    return core_store_erase(core);
 }
 
 esp_err_t fabric_core_retry_node_subscription(fabric_core_handle_t core, uint64_t node_id)
@@ -331,9 +331,9 @@ esp_err_t fabric_core_retry_node_subscription(fabric_core_handle_t core, uint64_
     ESP_RETURN_ON_FALSE(core && node_id, ESP_ERR_INVALID_ARG, kTag, "core and node id are required");
 
     esp_matter::lock::ScopedChipStackLock lock(portMAX_DELAY);
-    if (core->lifecycle != FABRIC_CORE_RUNNING) {
+    if (core->lifecycle != CORE_RUNNING) {
         return ESP_ERR_INVALID_STATE;
     }
-    fabric_core_node *node = fabric_core_find_node(core, node_id);
-    return node != nullptr ? fabric_core_subscription_retry(core, node) : ESP_ERR_NOT_FOUND;
+    core_node *node = core_find_node(core, node_id);
+    return node != nullptr ? core_subscription_retry(core, node) : ESP_ERR_NOT_FOUND;
 }

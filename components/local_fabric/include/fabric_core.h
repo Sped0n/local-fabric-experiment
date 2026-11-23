@@ -76,26 +76,12 @@ typedef struct {
     uint16_t subscription_interval_s_max; /**< Maximum report interval. */
 } fabric_core_config_t;
 
-/** Kind of asynchronous core request that completed. */
-typedef enum {
-    FABRIC_CORE_OPERATION_COMMISSION = 0,
-    FABRIC_CORE_OPERATION_READ_ATTRIBUTE,
-    FABRIC_CORE_OPERATION_WRITE_ATTRIBUTE,
-    FABRIC_CORE_OPERATION_INVOKE_COMMAND,
-    FABRIC_CORE_OPERATION_REMOVE_NODE,
-} fabric_core_operation_t;
-
-/** Callback-scoped result of one asynchronous core request. */
-typedef struct {
-    fabric_core_operation_t operation;
-    esp_err_t error;
-    uint64_t node_id;
-    fabric_core_value_t value; /**< Read result; otherwise null-valued. */
-} fabric_core_request_result_t;
-
-/** Callback invoked exactly once for each accepted asynchronous request. */
-typedef void (*fabric_core_request_completion_cb_t)(fabric_core_handle_t core,
-                                                    const fabric_core_request_result_t *result, void *user_ctx);
+/** Optional completions run exactly once for accepted requests, never for synchronously rejected requests. */
+typedef void (*fabric_core_completion_cb_t)(void *ctx, esp_err_t error);
+/** The borrowed value is valid only during this callback and is NULL on failure. */
+typedef void (*fabric_core_read_cb_t)(void *ctx, esp_err_t error, const fabric_core_value_t *value);
+/** The assigned node ID identifies a commissioned node only on success. */
+typedef void (*fabric_core_commission_cb_t)(void *ctx, esp_err_t error, uint64_t node_id);
 
 /** Creates a stopped controller and initializes its CHIP state owner. */
 esp_err_t fabric_core_create(const fabric_core_config_t *config, fabric_core_handle_t *out_core);
@@ -110,24 +96,24 @@ esp_err_t fabric_core_delete(fabric_core_handle_t core);
 esp_err_t fabric_core_get_node_ids(fabric_core_handle_t core, uint64_t *node_ids, size_t capacity, size_t *out_count);
 /** Starts asynchronous commissioning from a setup code. */
 esp_err_t fabric_core_start_commissioning(fabric_core_handle_t core, const char *setup_code,
-                                          fabric_core_request_completion_cb_t completion_cb, void *user_ctx);
+                                          fabric_core_commission_cb_t completion_cb, void *user_ctx);
 /** Cancels an active commissioning attempt. */
 esp_err_t fabric_core_cancel_commissioning(fabric_core_handle_t core);
 /** Submits an asynchronous raw Matter attribute read. */
 esp_err_t fabric_core_read_attribute(fabric_core_handle_t core, const fabric_core_attribute_path_t *path,
-                                     fabric_core_request_completion_cb_t completion_cb, void *user_ctx);
+                                     fabric_core_read_cb_t completion_cb, void *user_ctx);
 /** Submits an asynchronous raw Matter attribute write. */
 esp_err_t fabric_core_write_attribute(fabric_core_handle_t core, const fabric_core_attribute_path_t *path,
                                       const fabric_core_value_t *value,
-                                      fabric_core_request_completion_cb_t completion_cb, void *user_ctx);
+                                      fabric_core_completion_cb_t completion_cb, void *user_ctx);
 /** Submits an asynchronous raw Matter command invocation. */
 esp_err_t fabric_core_invoke_command(fabric_core_handle_t core, const fabric_core_command_path_t *path,
-                                     const char *arguments_json, fabric_core_request_completion_cb_t completion_cb,
+                                     const char *arguments_json, fabric_core_completion_cb_t completion_cb,
                                      void *user_ctx);
 /** Removes a commissioned node asynchronously. */
 esp_err_t fabric_core_remove_node(fabric_core_handle_t core, uint64_t node_id, bool force,
-                                  fabric_core_request_completion_cb_t completion_cb, void *user_ctx);
-/** Removes all Local Fabric state using the platform factory-reset path. */
+                                  fabric_core_completion_cb_t completion_cb, void *user_ctx);
+/** Erases only the stopped core's NVS namespace, not Matter fabrics, device metadata, or automation rules. */
 esp_err_t fabric_core_factory_reset(fabric_core_handle_t core);
 /** Immediately retries a node subscription currently in backoff. */
 esp_err_t fabric_core_retry_node_subscription(fabric_core_handle_t core, uint64_t node_id);

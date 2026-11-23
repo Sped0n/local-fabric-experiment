@@ -81,13 +81,13 @@ bool automation_runner_active(automation_runner_t *r, unsigned i)
     automation_runner_slot_t *s = &r->slots[i];
     return s->steps || s->pending || s->due;
 }
-static void completed(fabric_core_handle_t core, const fabric_core_request_result_t *result, void *ctx)
+static void completed(void *ctx, esp_err_t error)
 {
     automation_runner_slot_t *s = ctx;
     automation_runner_t *r = s->owner;
     unsigned i = s - r->slots;
     xSemaphoreTake(r->lock, portMAX_DELAY);
-    s->result = result->error;
+    s->result = error;
     r->completed |= 1u << i;
     xTaskNotify(r->worker, 0, eNoAction);
     xSemaphoreGive(r->lock);

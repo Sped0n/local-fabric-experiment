@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-#include "fabric_manager_private.h"
+#include "private/manager.h"
 
 #include "esp_check.h"
 #include "esp_heap_caps.h"
@@ -171,7 +171,7 @@ CHIP_ERROR decode_tag_list(chip::TLV::TLVReader &reader, data_model::reported_en
     Tags values;
     ReturnErrorOnFailure(chip::app::DataModel::Decode(reader, values));
 
-    char label[FABRIC_MANAGER_ENDPOINT_NAME_MAX] = {};
+    char label[MANAGER_ENDPOINT_NAME_MAX] = {};
     const char *location = nullptr;
     const char *position = nullptr;
     size_t count = 0;
@@ -292,7 +292,7 @@ data_model::reported_cluster *get_report_cluster(fabric_manager_handle_t manager
         }
     }
     if (endpoint_cluster_count >= CONFIG_FABRIC_MANAGER_MAX_CLUSTERS_PER_ENDPOINT ||
-        transaction.cluster_count >= FABRIC_MANAGER_REPORT_CLUSTERS_MAX) {
+        transaction.cluster_count >= MANAGER_REPORT_CLUSTERS_MAX) {
         transaction.overflowed = true;
         return nullptr;
     }
@@ -434,8 +434,7 @@ void data_model::report_begin(fabric_core_handle_t, uint64_t node_id, bool primi
     }
 }
 
-void data_model::attribute_reported(fabric_core_handle_t, const fabric_core_private_attribute_report *report,
-                                    void *user_ctx)
+void data_model::attribute_reported(fabric_core_handle_t, const core_attribute_report *report, void *user_ctx)
 {
     auto manager = static_cast<fabric_manager_handle_t>(user_ctx);
     if (!manager || !report || !report->data || report->error != CHIP_NO_ERROR)

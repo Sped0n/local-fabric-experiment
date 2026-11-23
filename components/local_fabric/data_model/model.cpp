@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-#include "fabric_manager_private.h"
+#include "private/manager.h"
 
 #include "clusters/boolean_state/boolean_state.h"
 #include "clusters/color_control/color_control.h"
@@ -347,7 +347,7 @@ esp_err_t data_model::model::apply(fabric_manager_handle_t manager, const data_m
                 manager->set.devices[endpoint.device_index].node_id != report.node_id) {
                 continue;
             }
-            char name[FABRIC_MANAGER_ENDPOINT_NAME_MAX];
+            char name[MANAGER_ENDPOINT_NAME_MAX];
             if (reported.tag_name[0]) {
                 snprintf(name, sizeof(name), "%s", reported.tag_name);
             } else {

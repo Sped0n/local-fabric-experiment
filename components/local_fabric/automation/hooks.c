@@ -1,4 +1,5 @@
 #include "hooks.h"
+#include "private/json.h"
 #include <math.h>
 #include <string.h>
 
@@ -84,12 +85,8 @@ esp_err_t automation_hooks_json(const fabric_automation_hook_t *hooks, size_t co
         return ESP_ERR_NO_MEM;
     for (size_t i = 0; i < count; i++) {
         const fabric_automation_hook_t *a = &hooks[i];
-        cJSON *row = cJSON_CreateObject();
-        if (!cJSON_AddItemToArray(list, row)) {
-            cJSON_Delete(row);
-            goto done;
-        }
-        if (!cJSON_AddStringToObject(row, "name", a->name) ||
+        cJSON *row = fabric_json_append_object(list);
+        if (!row || !cJSON_AddStringToObject(row, "name", a->name) ||
             !cJSON_AddStringToObject(row, "description", a->description))
             goto done;
         cJSON *fields = cJSON_AddObjectToObject(row, "arguments");

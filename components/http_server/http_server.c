@@ -40,14 +40,20 @@ char *http_status_json(void)
     return strdup(body);
 }
 
-static void completed(fabric_core_handle_t unused, const fabric_core_request_result_t *result, void *ctx)
+static void completed(void *ctx, esp_err_t error)
 {
     operation_t *op = ctx;
     portENTER_CRITICAL(&lock);
     op->pending = false;
-    op->result = result->error;
+    op->result = error;
     portEXIT_CRITICAL(&lock);
     fabric_http_status_changed();
+}
+
+static void commissioned(void *ctx, esp_err_t error, uint64_t node_id)
+{
+    (void)node_id;
+    completed(ctx, error);
 }
 
 static uint32_t number(const cJSON *obj, const char *name, uint32_t max, bool *valid)
@@ -79,7 +85,7 @@ esp_err_t http_submit_control(const char *route, const cJSON *obj)
     if (!strcmp(route, "/commission")) {
         const char *code = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(obj, "code"));
         if (code)
-            err = fabric_core_start_commissioning(core, code, completed, op);
+            err = fabric_core_start_commissioning(core, code, commissioned, op);
     } else {
         uint32_t id = number(obj, "device_id", UINT32_MAX, &valid);
         if (op == &membership && valid)

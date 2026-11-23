@@ -7,8 +7,8 @@
 
 /** @file @brief Private endpoint/cluster device-manager model. */
 
-#include "data_model_shared_json.h"
-#include "fabric_core_private.h"
+#include "private/shared_json.h"
+#include "private/core.h"
 #include "fabric_manager.h"
 #include "../activity/activity.h"
 
@@ -25,12 +25,12 @@
 #include <stdint.h>
 
 /* Keep persisted namespaces stable across public API renames. */
-#define FABRIC_MANAGER_NVS_NAMESPACE "lf_dmgr"
-#define FABRIC_MANAGER_NVS_KEY "state"
-#define FABRIC_MANAGER_DEVICE_TYPE_MAX 24U
-#define FABRIC_MANAGER_ENDPOINT_NAME_MAX 48U
-#define FABRIC_MANAGER_CLUSTER_STATE_MAX 160U
-#define FABRIC_MANAGER_REPORT_CLUSTERS_MAX \
+#define MANAGER_NVS_NAMESPACE "lf_dmgr"
+#define MANAGER_NVS_KEY "state"
+#define MANAGER_DEVICE_TYPE_MAX 24U
+#define MANAGER_ENDPOINT_NAME_MAX 48U
+#define MANAGER_CLUSTER_STATE_MAX 160U
+#define MANAGER_REPORT_CLUSTERS_MAX \
     (CONFIG_FABRIC_MANAGER_MAX_ENDPOINTS * CONFIG_FABRIC_MANAGER_MAX_CLUSTERS_PER_ENDPOINT)
 
 namespace data_model {
@@ -59,7 +59,7 @@ struct boolean_state {
 };
 
 struct cluster_state {
-    alignas(max_align_t) uint8_t bytes[FABRIC_MANAGER_CLUSTER_STATE_MAX];
+    alignas(max_align_t) uint8_t bytes[MANAGER_CLUSTER_STATE_MAX];
     shared_json metadata;
 };
 
@@ -67,7 +67,7 @@ using decode_attribute_fn = CHIP_ERROR (*)(uint32_t attribute_id, chip::TLV::TLV
 using encode_json_fn = esp_err_t (*)(const cluster_state *state, cJSON *properties, cJSON *actions);
 using invoke_action_fn = esp_err_t (*)(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id,
                                        const cluster_state *state, const char *action, const cJSON *arguments,
-                                       fabric_core_request_completion_cb_t completion_cb, void *user_ctx);
+                                       fabric_core_completion_cb_t completion_cb, void *user_ctx);
 
 /**
  * One Matter cluster boundary. The decoder ignores unselected attributes with
@@ -85,7 +85,7 @@ struct cluster_adapter {
 struct endpoint {
     size_t device_index;
     uint16_t endpoint_id;
-    char name[FABRIC_MANAGER_ENDPOINT_NAME_MAX];
+    char name[MANAGER_ENDPOINT_NAME_MAX];
     size_t first_cluster;
     size_t cluster_count;
 };
@@ -100,7 +100,7 @@ struct device {
     fabric_manager_device_id_t id;
     uint64_t node_id;
     uint16_t root_endpoint_id;
-    char type[FABRIC_MANAGER_DEVICE_TYPE_MAX];
+    char type[MANAGER_DEVICE_TYPE_MAX];
     char name[FABRIC_MANAGER_NAME_MAX];
     char room[FABRIC_MANAGER_ROOM_MAX];
     bool online;
@@ -131,7 +131,7 @@ struct relationship {
 struct reported_endpoint {
     uint16_t endpoint_id;
     uint32_t cluster_mask;
-    char tag_name[FABRIC_MANAGER_ENDPOINT_NAME_MAX];
+    char tag_name[MANAGER_ENDPOINT_NAME_MAX];
     bool server_list_reported;
     bool tag_list_reported;
 };
@@ -153,7 +153,7 @@ struct report {
     size_t device_type_count;
     relationship relationships[CONFIG_FABRIC_MANAGER_MAX_REPORT_RELATIONSHIPS];
     size_t relationship_count;
-    reported_cluster clusters[FABRIC_MANAGER_REPORT_CLUSTERS_MAX];
+    reported_cluster clusters[MANAGER_REPORT_CLUSTERS_MAX];
     size_t cluster_count;
     bool overflowed;
     bool descriptor_invalid;
@@ -162,7 +162,7 @@ struct report {
 
 struct group {
     uint16_t root_endpoint_id;
-    char type[FABRIC_MANAGER_DEVICE_TYPE_MAX];
+    char type[MANAGER_DEVICE_TYPE_MAX];
 };
 
 const cluster_adapter *cluster_at(size_t index);
@@ -205,7 +205,7 @@ bool number(const cJSON *value, double minimum, double maximum, double *out_valu
 
 void free_report(report *transaction);
 void report_begin(fabric_core_handle_t core, uint64_t node_id, bool priming, void *user_ctx);
-void attribute_reported(fabric_core_handle_t core, const fabric_core_private_attribute_report *value, void *user_ctx);
+void attribute_reported(fabric_core_handle_t core, const core_attribute_report *value, void *user_ctx);
 void report_end(fabric_core_handle_t core, uint64_t node_id, esp_err_t error, bool snapshot_complete, void *user_ctx);
 
 namespace store {

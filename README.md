@@ -16,6 +16,8 @@ Open the IP address printed on UART. At `fabric>`, run `fabric token` and paste 
 
 The UI is embedded in the firmware. For frontend changes, run `pnpm install --frozen-lockfile && pnpm run build` in `components/http_server/web` and rebuild the firmware. Firmware builds consume `ui.js.gz` and `ui.css.gz`; Vite compiles SolidJS and Tailwind on the host. No CDN or on-board compiler is required.
 
+A Matter factory reset does not erase Local Fabric’s NVS namespaces: `lf_core` (controller identity and node list), `lf_dmgr` (device IDs, names, rooms), or `automation` on the `rules` partition. Conversely, `fabric_core_factory_reset()` erases only `lf_core`, not the Matter fabric. Neither is a full reset of this demo.
+
 ## HTTP and MCP
 
 The local [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28) implementation is in `components/http_server/mcp/`: HTTP validation and dispatch, a fixed tool/resource catalog, and bounded subscription delivery. Both the web UI and the UART console are clients. There is no initialization handshake, protocol session, or 2025 compatibility adapter. Credential rotation is a separate authenticated Settings operation, never an MCP tool.

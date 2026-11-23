@@ -4,7 +4,8 @@
 #include "esp_memory_utils.h"
 #include "esp_timer.h"
 #include "fabric_automation.h"
-#include "fabric_manager_private.h"
+#include "private/manager.h"
+#include "private/utf8.h"
 #include "nvs_flash.h"
 #include <cassert>
 #include <cstdlib>
@@ -42,7 +43,7 @@ void emit(fabric_manager *manager, uint32_t cluster, uint32_t attribute, bool li
     chip::TLV::TLVReader reader;
     reader.Init(bytes, writer.GetLengthWritten());
     assert(reader.Next() == CHIP_NO_ERROR);
-    fabric_core_private_attribute_report report = {{{node, endpoint}, cluster, attribute}, &reader, CHIP_NO_ERROR};
+    core_attribute_report report = {{{node, endpoint}, cluster, attribute}, &reader, CHIP_NO_ERROR};
     data_model::attribute_reported(nullptr, &report, manager);
 }
 void update(fabric_manager *manager, int16_t value, bool initial = false, esp_err_t outcome = ESP_OK)
@@ -66,6 +67,9 @@ void update(fabric_manager *manager, int16_t value, bool initial = false, esp_er
 extern "C" void app_main()
 {
     demo_init_json_memory();
+    char label[4];
+    assert(!fabric_utf8_copy(label, sizeof(label), "光") && !strcmp(label, "光"));
+    assert(fabric_utf8_copy(label, sizeof(label), "a光") && !strcmp(label, "a"));
     cJSON *probe = cJSON_CreateString("external");
     char *printed = cJSON_PrintUnformatted(probe);
     assert(probe && esp_ptr_external_ram(probe) && esp_ptr_external_ram(probe->valuestring) &&
@@ -85,7 +89,7 @@ extern "C" void app_main()
         .device = id, .endpoint = 1, .cluster = "pressure_measurement", .property = "pressure_hpa"};
     auto value = [&]() {
         cJSON *d = nullptr;
-        ESP_ERROR_CHECK(fabric_manager_property(&manager, &p, &d, nullptr));
+        ESP_ERROR_CHECK(fabric_manager_property(&manager, &p, &d));
         auto v = cJSON_GetObjectItemCaseSensitive(d, "value")->valueint;
         cJSON_Delete(d);
         return v;

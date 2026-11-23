@@ -5,7 +5,7 @@
  */
 #pragma once
 
-#include "fabric_manager_private.h"
+#include "private/manager.h"
 
 namespace data_model::clusters::rvc_operational_state {
 extern const cluster_adapter adapter;

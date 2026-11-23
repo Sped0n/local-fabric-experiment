@@ -55,7 +55,7 @@ struct state {
     int8_t deadband;
     uint32_t feature_map;
 };
-static_assert(sizeof(state) <= FABRIC_MANAGER_CLUSTER_STATE_MAX);
+static_assert(sizeof(state) <= MANAGER_CLUSTER_STATE_MAX);
 
 const char *mode_name(uint8_t mode)
 {
@@ -281,7 +281,7 @@ esp_err_t encode_json(const cluster_state *storage, cJSON *properties, cJSON *ac
 }
 
 esp_err_t write(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id, uint32_t attribute_id,
-                const fabric_core_value_t &value, fabric_core_request_completion_cb_t completion_cb, void *user_ctx)
+                const fabric_core_value_t &value, fabric_core_completion_cb_t completion_cb, void *user_ctx)
 {
     const fabric_core_attribute_path_t path = {
         .endpoint = {.node_id = node_id, .endpoint_id = endpoint_id},
@@ -292,7 +292,7 @@ esp_err_t write(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_i
 }
 
 esp_err_t invoke_action(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id, const cluster_state *storage,
-                        const char *action, const cJSON *arguments, fabric_core_request_completion_cb_t completion_cb,
+                        const char *action, const cJSON *arguments, fabric_core_completion_cb_t completion_cb,
                         void *user_ctx)
 {
     if (!core || !action || !cJSON_IsObject(arguments)) {

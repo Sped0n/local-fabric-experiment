@@ -18,7 +18,7 @@ constexpr uint32_t kClusterId = UINT32_C(0x0006);
 constexpr uint32_t kOnOffAttributeId = UINT32_C(0x0000);
 
 using state = data_model::boolean_state;
-static_assert(sizeof(state) <= FABRIC_MANAGER_CLUSTER_STATE_MAX);
+static_assert(sizeof(state) <= MANAGER_CLUSTER_STATE_MAX);
 
 CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader, data_model::cluster_state *storage)
 {
@@ -44,7 +44,7 @@ esp_err_t encode_json(const data_model::cluster_state *storage, cJSON *propertie
 
 esp_err_t invoke_action(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id,
                         const data_model::cluster_state *, const char *action, const cJSON *arguments,
-                        fabric_core_request_completion_cb_t completion_cb, void *user_ctx)
+                        fabric_core_completion_cb_t completion_cb, void *user_ctx)
 {
     if (!core || !action) {
         return ESP_ERR_INVALID_ARG;

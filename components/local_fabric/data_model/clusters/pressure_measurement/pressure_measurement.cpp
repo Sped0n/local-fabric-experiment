@@ -1,5 +1,5 @@
 #include "pressure_measurement.h"
-#include "fabric_manager_private.h"
+#include "private/manager.h"
 #include <app/data-model/Decode.h>
 #include <app/data-model/Nullable.h>
 #include <cstring>

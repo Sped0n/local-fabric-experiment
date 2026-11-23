@@ -65,7 +65,7 @@ struct state {
     uint8_t current_saturation;
     uint8_t color_mode;
 };
-static_assert(sizeof(state) <= FABRIC_MANAGER_CLUSTER_STATE_MAX);
+static_assert(sizeof(state) <= MANAGER_CLUSTER_STATE_MAX);
 
 struct hsv {
     double hue_degrees;
@@ -315,7 +315,7 @@ void temperature_bounds(const state &color, uint32_t *out_minimum, uint32_t *out
 }
 
 esp_err_t submit_command(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id, uint32_t command_id,
-                         const char *command_json, fabric_core_request_completion_cb_t completion_cb, void *user_ctx)
+                         const char *command_json, fabric_core_completion_cb_t completion_cb, void *user_ctx)
 {
     const fabric_core_command_path_t path = {
         .endpoint = {.node_id = node_id, .endpoint_id = endpoint_id},
@@ -326,7 +326,7 @@ esp_err_t submit_command(fabric_core_handle_t core, uint64_t node_id, uint16_t e
 }
 
 esp_err_t invoke_color(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id, const cJSON *arguments,
-                       const void *storage, fabric_core_request_completion_cb_t completion_cb, void *user_ctx)
+                       const void *storage, fabric_core_completion_cb_t completion_cb, void *user_ctx)
 {
     if (!core || !storage || !cJSON_IsObject(arguments) || cJSON_GetArraySize(arguments) != 2) {
         return ESP_ERR_INVALID_ARG;
@@ -372,7 +372,7 @@ esp_err_t invoke_color(fabric_core_handle_t core, uint64_t node_id, uint16_t end
 }
 
 esp_err_t invoke_temperature(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id, const cJSON *arguments,
-                             const void *storage, fabric_core_request_completion_cb_t completion_cb, void *user_ctx)
+                             const void *storage, fabric_core_completion_cb_t completion_cb, void *user_ctx)
 {
     if (!core || !storage) {
         return ESP_ERR_INVALID_ARG;
@@ -436,7 +436,7 @@ esp_err_t encode_json(const data_model::cluster_state *storage, cJSON *propertie
 
 esp_err_t invoke_action(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id,
                         const data_model::cluster_state *storage, const char *action, const cJSON *arguments,
-                        fabric_core_request_completion_cb_t completion_cb, void *user_ctx)
+                        fabric_core_completion_cb_t completion_cb, void *user_ctx)
 {
     if (!action)
         return ESP_ERR_INVALID_ARG;

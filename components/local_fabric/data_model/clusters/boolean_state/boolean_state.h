@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #pragma once
-#include "fabric_manager_private.h"
+#include "private/manager.h"
 namespace data_model::clusters::boolean_state {
 extern const data_model::cluster_adapter adapter;
 }

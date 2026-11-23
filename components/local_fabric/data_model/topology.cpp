@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-#include "fabric_manager_private.h"
+#include "private/manager.h"
 
 #include "esp_check.h"
 

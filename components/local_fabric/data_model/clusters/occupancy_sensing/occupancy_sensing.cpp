@@ -11,7 +11,7 @@ namespace data_model::clusters::occupancy_sensing {
 namespace {
 constexpr uint32_t kClusterId = UINT32_C(0x0406);
 using state = data_model::boolean_state;
-static_assert(sizeof(state) <= FABRIC_MANAGER_CLUSTER_STATE_MAX);
+static_assert(sizeof(state) <= MANAGER_CLUSTER_STATE_MAX);
 CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader, data_model::cluster_state *storage)
 {
     if (attribute_id != UINT32_C(0x0000))

@@ -1,5 +1,7 @@
 #include "esp_timer.h"
-#include "fabric_manager_private.h"
+#include "private/json.h"
+#include "private/manager.h"
+#include "private/utf8.h"
 #include <cstdlib>
 #include <cstring>
 
@@ -22,16 +24,8 @@ void device_activity_append(device_activity_t *activity, uint32_t device, uint16
     row.type = value->type & 0xff;
     if (cJSON_IsNumber(value))
         row.value.number = value->valuedouble;
-    if (cJSON_IsString(value)) {
-        const char *s = value->valuestring;
-        size_t n = strlcpy(row.value.text, s, sizeof(row.value.text));
-        if (n >= sizeof(row.value.text)) {
-            row.truncated = true;
-            size_t end = sizeof(row.value.text) - 1;
-            while (end && (static_cast<unsigned char>(s[end]) & 0xc0) == 0x80) --end;
-            row.value.text[end] = 0;
-        }
-    }
+    if (cJSON_IsString(value))
+        row.truncated = fabric_utf8_copy(row.value.text, sizeof(row.value.text), value->valuestring);
     activity->next = (activity->next + 1) % DEVICE_ACTIVITY_CAPACITY;
     if (activity->count < DEVICE_ACTIVITY_CAPACITY)
         ++activity->count;
@@ -68,8 +62,8 @@ esp_err_t fabric_manager_activity_json(fabric_manager_handle_t manager, char **o
     for (unsigned i = 0; ok && i < snapshot->count; ++i) {
         const auto &e =
             snapshot->entries[(snapshot->next + DEVICE_ACTIVITY_CAPACITY - 1 - i) % DEVICE_ACTIVITY_CAPACITY];
-        cJSON *row = cJSON_CreateObject();
-        ok = row && cJSON_AddItemToArray(rows, row) && cJSON_AddNumberToObject(row, "device", e.device) &&
+        cJSON *row = fabric_json_append_object(rows);
+        ok = row && cJSON_AddNumberToObject(row, "device", e.device) &&
             cJSON_AddNumberToObject(row, "endpoint", e.endpoint) &&
             cJSON_AddStringToObject(row, "cluster", e.cluster) &&
             cJSON_AddStringToObject(row, "property", e.property) && add_value(row, e) &&

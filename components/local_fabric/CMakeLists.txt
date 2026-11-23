@@ -19,6 +19,6 @@ idf_component_register(
              data_model/clusters/thermostat
              data_model/clusters/pressure_measurement
     INCLUDE_DIRS include
-    PRIV_INCLUDE_DIRS private
+    PRIV_INCLUDE_DIRS "."
     PRIV_REQUIRES nvs_flash esp_timer
 )

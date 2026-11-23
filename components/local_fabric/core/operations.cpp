@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-#include "fabric_core_private.h"
+#include "private/core.h"
 
 #include "cJSON.h"
 #include "esp_matter.h"
@@ -25,22 +25,22 @@ namespace {
 
 namespace client = esp_matter::client;
 
-class fabric_core_operation {
+template <typename... Outputs> class core_operation {
+    using callback = void (*)(void *, esp_err_t, Outputs...);
+
 public:
-    fabric_core_operation(fabric_core_handle_t core, uint64_t node, fabric_core_operation_t kind,
-                          fabric_core_request_completion_cb_t cb, void *ctx)
+    core_operation(fabric_core_handle_t core, uint64_t node, callback cb, void *ctx)
         : core_(core)
         , node_id_(node)
         , completion_cb_(cb)
         , user_ctx_(ctx)
-        , operation_(kind)
     {
     }
-    virtual ~fabric_core_operation() = default;
-    esp_err_t mark_pending() { return fabric_core_request_begin(core_); }
+    virtual ~core_operation() = default;
+    esp_err_t mark_pending() { return core_request_begin(core_); }
     void abandon()
     {
-        fabric_core_request_end(core_);
+        core_request_end(core_);
         delete this;
     }
 
@@ -50,25 +50,23 @@ protected:
         return chip::ScopedNodeId(node_id_,
                                   esp_matter::controller::matter_controller_client::get_instance().get_fabric_index());
     }
-    void finish(esp_err_t error, const fabric_core_value_t *value = nullptr)
+    void finish(esp_err_t error, Outputs... outputs)
     {
-        fabric_core_request_result_t result = {operation_, error, node_id_, {}};
-        if (value)
-            result.value = *value;
         fabric_core_handle_t core = core_;
         if (completion_cb_)
-            completion_cb_(core, &result, user_ctx_);
+            completion_cb_(user_ctx_, error, outputs...);
         delete this;
-        fabric_core_request_end(core);
+        core_request_end(core);
     }
     fabric_core_handle_t core_;
     uint64_t node_id_;
 
 private:
-    fabric_core_request_completion_cb_t completion_cb_;
+    callback completion_cb_;
     void *user_ctx_;
-    fabric_core_operation_t operation_;
 };
+
+using status_operation = core_operation<>;
 
 void copy_value_text(fabric_core_value_t &value, const char *data, size_t size)
 {
@@ -136,9 +134,9 @@ CHIP_ERROR decode_tlv_value(chip::TLV::TLVReader &reader, fabric_core_value_t &v
     }
 }
 
-class read_operation final : public fabric_core_operation, public client::read_command::delegate {
+class read_operation final : public core_operation<const fabric_core_value_t *>, public client::read_command::delegate {
 public:
-    using fabric_core_operation::fabric_core_operation;
+    using core_operation::core_operation;
     CHIP_ERROR start(const fabric_core_attribute_path_t &path)
     {
         chip::app::AttributePathParams attr(path.endpoint.endpoint_id, path.cluster_id, path.attribute_id);
@@ -147,16 +145,16 @@ public:
     void OnAttribute(const client::target_t &, const chip::app::ConcreteDataAttributePath &, chip::TLV::TLVReader *data,
                      const chip::app::StatusIB &status) override
     {
-        result = fabric_core_from_chip_error(status.ToChipError());
+        result = core_from_chip_error(status.ToChipError());
         if (result != ESP_OK || !data)
             return;
         chip::TLV::TLVReader copy = *data;
-        result = fabric_core_from_chip_error(decode_tlv_value(copy, value));
+        result = core_from_chip_error(decode_tlv_value(copy, value));
     }
     void OnDone(const client::target_t &, CHIP_ERROR err) override
     {
         if (err != CHIP_NO_ERROR)
-            result = fabric_core_from_chip_error(err);
+            result = core_from_chip_error(err);
         finish(result, result == ESP_OK ? &value : nullptr);
     }
 
@@ -238,9 +236,9 @@ private:
     fabric_core_value_t value;
 };
 
-class write_operation final : public fabric_core_operation, public client::write_command::delegate {
+class write_operation final : public status_operation, public client::write_command::delegate {
 public:
-    using fabric_core_operation::fabric_core_operation;
+    using status_operation::status_operation;
     CHIP_ERROR start(const fabric_core_attribute_path_t &p, const fabric_core_value_t &v)
     {
         value_encodable encoder(v);
@@ -255,7 +253,7 @@ public:
     }
     void OnDone(const client::target_t &, CHIP_ERROR err) override
     {
-        finish(fabric_core_from_chip_error(err == CHIP_NO_ERROR ? result : err));
+        finish(core_from_chip_error(err == CHIP_NO_ERROR ? result : err));
     }
 
 private:
@@ -263,9 +261,9 @@ private:
     client::write_command::interaction interaction;
 };
 
-class invoke_operation final : public fabric_core_operation, public client::invoke_command::delegate {
+class invoke_operation final : public status_operation, public client::invoke_command::delegate {
 public:
-    using fabric_core_operation::fabric_core_operation;
+    using status_operation::status_operation;
     CHIP_ERROR start(const fabric_core_command_path_t &p, const char *args)
     {
         char *wrapped = nullptr;
@@ -284,7 +282,7 @@ public:
     }
     void OnDone(const client::target_t &, CHIP_ERROR err) override
     {
-        finish(fabric_core_from_chip_error(err == CHIP_NO_ERROR ? result : err));
+        finish(core_from_chip_error(err == CHIP_NO_ERROR ? result : err));
     }
 
 private:
@@ -292,11 +290,11 @@ private:
     client::invoke_command::interaction interaction;
 };
 
-class remove_operation final : public fabric_core_operation {
+class remove_operation final : public status_operation {
 public:
     remove_operation(fabric_core_handle_t core, uint64_t node_id, bool force,
-                     fabric_core_request_completion_cb_t completion_cb, void *user_ctx)
-        : fabric_core_operation(core, node_id, FABRIC_CORE_OPERATION_REMOVE_NODE, completion_cb, user_ctx)
+                     fabric_core_completion_cb_t completion_cb, void *user_ctx)
+        : status_operation(core, node_id, completion_cb, user_ctx)
         , force(force)
     {
     }
@@ -304,9 +302,9 @@ public:
     void removed(CHIP_ERROR chip_error)
     {
         esp_matter::lock::ScopedChipStackLock lock(portMAX_DELAY);
-        esp_err_t error = fabric_core_from_chip_error(chip_error);
+        esp_err_t error = core_from_chip_error(chip_error);
         if (error == ESP_OK || force) {
-            fabric_core_subscriptions_stop(core_);
+            core_subscriptions_stop(core_);
             size_t index = 0;
             while (index < core_->node_count && core_->nodes[index].node_id != node_id_) {
                 ++index;
@@ -321,19 +319,19 @@ public:
                 --core_->node_count;
             }
             if (error == ESP_OK || force) {
-                esp_err_t store_error = fabric_core_store_nodes(core_);
+                esp_err_t store_error = core_store_nodes(core_);
                 if (store_error != ESP_OK) {
                     error = store_error;
                 } else {
-                    fabric_core_private_notify_node_set_changed(core_);
+                    core_notify_node_set_changed(core_);
                     if (force) {
                         error = ESP_OK;
                     }
                 }
             }
-            bool restart = core_->lifecycle == FABRIC_CORE_RUNNING;
+            bool restart = core_->lifecycle == CORE_RUNNING;
             if (restart) {
-                esp_err_t restart_error = fabric_core_subscriptions_start(core_);
+                esp_err_t restart_error = core_subscriptions_start(core_);
                 if (error == ESP_OK) {
                     error = restart_error;
                 }
@@ -348,7 +346,7 @@ private:
 
 remove_operation *s_remove_operation;
 
-void fabric_core_remove_complete(chip::NodeId node_id, CHIP_ERROR error)
+void core_remove_complete(chip::NodeId node_id, CHIP_ERROR error)
 {
     (void)node_id;
     remove_operation *operation = s_remove_operation;
@@ -358,21 +356,20 @@ void fabric_core_remove_complete(chip::NodeId node_id, CHIP_ERROR error)
     }
 }
 
-void fabric_core_force_remove_work(intptr_t context)
+void core_force_remove_work(intptr_t context)
 {
     auto *operation = reinterpret_cast<remove_operation *>(context);
     s_remove_operation = nullptr;
     operation->removed(CHIP_ERROR_INTERNAL);
 }
 
-template <typename Operation, typename Path, typename... Args>
-esp_err_t submit(fabric_core_handle_t core, const Path *path, fabric_core_operation_t kind,
-                 fabric_core_request_completion_cb_t cb, void *ctx, Args &&...args)
+template <typename Operation, typename Path, typename Callback, typename... Args>
+esp_err_t submit(fabric_core_handle_t core, const Path *path, Callback cb, void *ctx, Args &&...args)
 {
     esp_matter::lock::ScopedChipStackLock lock(portMAX_DELAY);
-    if (!fabric_core_find_node(core, path->endpoint.node_id))
+    if (!core_find_node(core, path->endpoint.node_id))
         return ESP_ERR_NOT_FOUND;
-    auto *op = new (std::nothrow) Operation(core, path->endpoint.node_id, kind, cb, ctx);
+    auto *op = new (std::nothrow) Operation(core, path->endpoint.node_id, cb, ctx);
     if (!op)
         return ESP_ERR_NO_MEM;
     esp_err_t err = op->mark_pending();
@@ -380,39 +377,38 @@ esp_err_t submit(fabric_core_handle_t core, const Path *path, fabric_core_operat
         delete op;
         return err;
     }
-    err = fabric_core_from_chip_error(op->start(*path, args...));
+    err = core_from_chip_error(op->start(*path, args...));
     if (err != ESP_OK)
         op->abandon();
     return err;
 }
 } // namespace
 
-esp_err_t fabric_core_chip_read_attribute(fabric_core_handle_t core, const fabric_core_attribute_path_t *path,
-                                          fabric_core_request_completion_cb_t completion_cb, void *user_ctx)
+esp_err_t core_chip_read_attribute(fabric_core_handle_t core, const fabric_core_attribute_path_t *path,
+                                   fabric_core_read_cb_t completion_cb, void *user_ctx)
 {
-    return submit<read_operation>(core, path, FABRIC_CORE_OPERATION_READ_ATTRIBUTE, completion_cb, user_ctx);
+    return submit<read_operation>(core, path, completion_cb, user_ctx);
 }
 
-esp_err_t fabric_core_chip_write_attribute(fabric_core_handle_t core, const fabric_core_attribute_path_t *path,
-                                           const fabric_core_value_t *value,
-                                           fabric_core_request_completion_cb_t completion_cb, void *user_ctx)
+esp_err_t core_chip_write_attribute(fabric_core_handle_t core, const fabric_core_attribute_path_t *path,
+                                    const fabric_core_value_t *value, fabric_core_completion_cb_t completion_cb,
+                                    void *user_ctx)
 {
-    return submit<write_operation>(core, path, FABRIC_CORE_OPERATION_WRITE_ATTRIBUTE, completion_cb, user_ctx, *value);
+    return submit<write_operation>(core, path, completion_cb, user_ctx, *value);
 }
 
-esp_err_t fabric_core_chip_invoke_command(fabric_core_handle_t core, const fabric_core_command_path_t *path,
-                                          const char *arguments_json, fabric_core_request_completion_cb_t completion_cb,
-                                          void *user_ctx)
+esp_err_t core_chip_invoke_command(fabric_core_handle_t core, const fabric_core_command_path_t *path,
+                                   const char *arguments_json, fabric_core_completion_cb_t completion_cb,
+                                   void *user_ctx)
 {
-    return submit<invoke_operation>(core, path, FABRIC_CORE_OPERATION_INVOKE_COMMAND, completion_cb, user_ctx,
-                                    arguments_json);
+    return submit<invoke_operation>(core, path, completion_cb, user_ctx, arguments_json);
 }
 
-esp_err_t fabric_core_chip_remove_node(fabric_core_handle_t core, uint64_t node_id, bool force,
-                                       fabric_core_request_completion_cb_t completion_cb, void *user_ctx)
+esp_err_t core_chip_remove_node(fabric_core_handle_t core, uint64_t node_id, bool force,
+                                fabric_core_completion_cb_t completion_cb, void *user_ctx)
 {
     esp_matter::lock::ScopedChipStackLock lock(portMAX_DELAY);
-    if (fabric_core_find_node(core, node_id) == nullptr) {
+    if (core_find_node(core, node_id) == nullptr) {
         return ESP_ERR_NOT_FOUND;
     }
     if (s_remove_operation != nullptr) {
@@ -429,7 +425,7 @@ esp_err_t fabric_core_chip_remove_node(fabric_core_handle_t core, uint64_t node_
     }
     s_remove_operation = operation;
     esp_err_t error =
-        esp_matter::controller::matter_controller_client::get_instance().unpair(node_id, fabric_core_remove_complete);
+        esp_matter::controller::matter_controller_client::get_instance().unpair(node_id, core_remove_complete);
     if (error == ESP_OK) {
         return ESP_OK;
     }
@@ -438,12 +434,12 @@ esp_err_t fabric_core_chip_remove_node(fabric_core_handle_t core, uint64_t node_
         operation->abandon();
         return error;
     }
-    CHIP_ERROR schedule_error = chip::DeviceLayer::PlatformMgr().ScheduleWork(fabric_core_force_remove_work,
-                                                                              reinterpret_cast<intptr_t>(operation));
+    CHIP_ERROR schedule_error =
+        chip::DeviceLayer::PlatformMgr().ScheduleWork(core_force_remove_work, reinterpret_cast<intptr_t>(operation));
     if (schedule_error != CHIP_NO_ERROR) {
         s_remove_operation = nullptr;
         operation->abandon();
-        return fabric_core_from_chip_error(schedule_error);
+        return core_from_chip_error(schedule_error);
     }
     return ESP_OK;
 }

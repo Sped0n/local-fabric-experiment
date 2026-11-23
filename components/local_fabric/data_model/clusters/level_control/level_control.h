@@ -5,7 +5,7 @@
  */
 #pragma once
 
-#include "fabric_manager_private.h"
+#include "private/manager.h"
 
 namespace data_model::clusters::level_control {
 

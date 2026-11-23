@@ -45,13 +45,8 @@ typedef enum { FABRIC_DEVICE_METADATA = 1, FABRIC_DEVICE_STATE = 2, FABRIC_DEVIC
 typedef void (*fabric_change_signal_t)(void *ctx, unsigned views, uint32_t devices);
 esp_err_t fabric_manager_add_signal(fabric_manager_handle_t manager, fabric_change_signal_t notify, void *ctx);
 void fabric_manager_remove_signal(fabric_manager_handle_t manager, fabric_change_signal_t notify, void *ctx);
-#define FABRIC_MANAGER_PROPERTY_BATCH_MAX 4
-// Capture all cluster states under one lock. Missing paths yield NULL entries.
-esp_err_t fabric_manager_properties(fabric_manager_handle_t manager, const fabric_property_path_t *const *paths,
-                                    size_t count, cJSON **out, uint32_t *epochs);
-// Owned semantic descriptor. Offline values are null. Epoch changes on a new baseline.
-esp_err_t fabric_manager_property(fabric_manager_handle_t manager, const fabric_property_path_t *path, cJSON **out,
-                                  uint32_t *epoch);
+// Owned semantic descriptor; an offline property has a null value.
+esp_err_t fabric_manager_property(fabric_manager_handle_t manager, const fabric_property_path_t *path, cJSON **out);
 /** Creates and attaches Manager to a stopped Local Fabric Core. */
 esp_err_t fabric_manager_create(fabric_core_handle_t core, fabric_manager_handle_t *out_manager);
 /**
@@ -101,12 +96,12 @@ esp_err_t fabric_manager_set_device_identity(fabric_manager_handle_t manager, fa
  */
 esp_err_t fabric_manager_invoke_action(fabric_manager_handle_t manager, fabric_manager_device_id_t device_id,
                                        uint16_t endpoint_id, const char *cluster, const char *action,
-                                       const char *arguments_json, fabric_core_request_completion_cb_t completion_cb,
+                                       const char *arguments_json, fabric_core_completion_cb_t completion_cb,
                                        void *user_ctx);
 
 /** Removes the Matter node containing the resolved device. */
 esp_err_t fabric_manager_remove_device(fabric_manager_handle_t manager, fabric_manager_device_id_t device_id,
-                                       bool force, fabric_core_request_completion_cb_t completion_cb, void *user_ctx);
+                                       bool force, fabric_core_completion_cb_t completion_cb, void *user_ctx);
 
 #ifdef __cplusplus
 }

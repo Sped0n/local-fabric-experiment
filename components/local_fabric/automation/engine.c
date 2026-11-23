@@ -3,7 +3,8 @@
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "fabric_automation.h"
-#include "fabric_utf8.h"
+#include "private/properties.h"
+#include "private/utf8.h"
 #include "hooks.h"
 #include "lauxlib.h"
 #include "lua.h"
@@ -34,7 +35,7 @@ typedef struct {
     uint32_t devices;
     bool enabled;
     char *definition, *body;
-    uint32_t epochs[FABRIC_MANAGER_PROPERTY_BATCH_MAX];
+    uint32_t epochs[MANAGER_PROPERTY_BATCH_MAX];
     cJSON *previous;
     char diagnostic[96];
     input_t inputs[];
@@ -166,7 +167,7 @@ static int get_property(lua_State *L)
 {
     invocation_t *call = context(L);
     fabric_property_path_t path = lua_selector(L);
-    esp_err_t err = fabric_manager_property(call->service->manager, &path, &call->scratch, NULL);
+    esp_err_t err = fabric_manager_property(call->service->manager, &path, &call->scratch);
     if (err != ESP_OK && err != ESP_ERR_NOT_FOUND)
         return luaL_error(L, "property read failed");
     push(L, field(call->scratch, "value"));
@@ -495,16 +496,16 @@ static bool same_path(const fabric_property_path_t *a, const fabric_property_pat
 // Return all inputs or no baseline. Manager captures the property states in one commit snapshot.
 static cJSON *sample(fabric_automation_t a, const rule_t *r, time_t minute, uint32_t *epochs)
 {
-    const fabric_property_path_t *paths[FABRIC_MANAGER_PROPERTY_BATCH_MAX];
-    cJSON *props[FABRIC_MANAGER_PROPERTY_BATCH_MAX] = {0};
-    uint32_t batch_epochs[FABRIC_MANAGER_PROPERTY_BATCH_MAX];
+    const fabric_property_path_t *paths[MANAGER_PROPERTY_BATCH_MAX];
+    cJSON *props[MANAGER_PROPERTY_BATCH_MAX] = {0};
+    uint32_t batch_epochs[MANAGER_PROPERTY_BATCH_MAX];
     size_t n = 0;
     if (r->clock && minute < 0)
         return NULL;
     for (unsigned i = 0; i < r->count; i++)
         if (r->inputs[i].path.device)
             paths[n++] = &r->inputs[i].path;
-    if (n && fabric_manager_properties(a->manager, paths, n, props, batch_epochs) != ESP_OK)
+    if (n && manager_read_properties(a->manager, paths, n, props, batch_epochs) != ESP_OK)
         return NULL;
     cJSON *out = r->named ? cJSON_CreateObject() : NULL;
     size_t j = 0;
@@ -586,7 +587,7 @@ static void worker(void *ctx)
             if (!r || !r->enabled || (done & (1u << i)) ||
                 (!(mask & r->devices) && !(r->clock && (tick || mask == UINT32_MAX))))
                 continue;
-            uint32_t epochs[FABRIC_MANAGER_PROPERTY_BATCH_MAX] = {0};
+            uint32_t epochs[MANAGER_PROPERTY_BATCH_MAX] = {0};
             cJSON *values = sample(a, r, minute, epochs);
             for (unsigned j = i; j < SLOT_COUNT; j++) {
                 rule_t *other = a->slots[j];
@@ -649,7 +650,7 @@ static esp_err_t prepare(fabric_automation_t a, const char *body, bool validate,
     const cJSON *when = field(def, "when");
     bool named = cJSON_IsArray(when);
     int count = named ? cJSON_GetArraySize(when) : 1;
-    if (count < 1 || count > FABRIC_MANAGER_PROPERTY_BATCH_MAX) {
+    if (count < 1 || count > MANAGER_PROPERTY_BATCH_MAX) {
         cJSON_Delete(def);
         return ESP_ERR_INVALID_ARG;
     }
@@ -702,7 +703,7 @@ static esp_err_t prepare(fabric_automation_t a, const char *body, bool validate,
             goto failed;
         if (validate) {
             cJSON *prop = NULL;
-            esp_err_t read = fabric_manager_property(a->manager, &in->path, &prop, NULL);
+            esp_err_t read = fabric_manager_property(a->manager, &in->path, &prop);
             cJSON_Delete(prop);
             if (read != ESP_OK) {
                 snprintf(msg, size, "unknown watched property");

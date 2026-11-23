@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-#include "fabric_core_private.h"
+#include "private/core.h"
 
 #include "esp_matter_client_subscribe_command.h"
 #include "esp_matter_controller_client.h"
@@ -14,8 +14,8 @@ namespace subscribe = esp_matter::client::subscribe_command;
 using esp_matter::client::target_t;
 
 // The SDK owns connectivity and path storage. Only the model's report transaction spans callbacks.
-struct fabric_core_subscription final : subscribe::delegate {
-    fabric_core_subscription(fabric_core_handle_t core, uint64_t node_id)
+struct core_subscription final : subscribe::delegate {
+    core_subscription(fabric_core_handle_t core, uint64_t node_id)
         : core(core)
         , node_id(node_id)
     {
@@ -55,7 +55,7 @@ private:
     {
         const auto &listener = core->model_listener;
         if (report_open && listener.attribute_reported) {
-            const fabric_core_private_attribute_report report = {
+            const core_attribute_report report = {
                 .path = {.endpoint = {.node_id = node_id, .endpoint_id = path.mEndpointId},
                          .cluster_id = path.mClusterId,
                          .attribute_id = path.mAttributeId},
@@ -88,8 +88,7 @@ private:
         report_open = false;
         const auto &listener = core->model_listener;
         if (listener.report_end)
-            listener.report_end(core, node_id, fabric_core_from_chip_error(error), snapshot_complete,
-                                listener.user_ctx);
+            listener.report_end(core, node_id, core_from_chip_error(error), snapshot_complete, listener.user_ctx);
     }
 
     void offline(CHIP_ERROR error)
@@ -105,29 +104,29 @@ private:
     bool report_open = false;
 };
 
-esp_err_t fabric_core_subscription_start_node(fabric_core_handle_t core, fabric_core_node *node)
+esp_err_t core_subscription_start_node(fabric_core_handle_t core, core_node *node)
 {
     if (!node->subscription) {
-        node->subscription = chip::Platform::New<fabric_core_subscription>(core, node->node_id);
+        node->subscription = chip::Platform::New<core_subscription>(core, node->node_id);
         if (!node->subscription)
             return ESP_ERR_NO_MEM;
     }
-    return fabric_core_from_chip_error(node->subscription->start());
+    return core_from_chip_error(node->subscription->start());
 }
 
-esp_err_t fabric_core_subscriptions_start(fabric_core_handle_t core)
+esp_err_t core_subscriptions_start(fabric_core_handle_t core)
 {
     for (size_t i = 0; i < core->node_count; ++i) {
-        const esp_err_t error = fabric_core_subscription_start_node(core, &core->nodes[i]);
+        const esp_err_t error = core_subscription_start_node(core, &core->nodes[i]);
         if (error != ESP_OK) {
-            fabric_core_subscriptions_stop(core);
+            core_subscriptions_stop(core);
             return error;
         }
     }
     return ESP_OK;
 }
 
-void fabric_core_subscriptions_stop(fabric_core_handle_t core)
+void core_subscriptions_stop(fabric_core_handle_t core)
 {
     for (size_t i = 0; i < core->node_count; ++i) {
         auto &subscription = core->nodes[i].subscription;
@@ -139,12 +138,12 @@ void fabric_core_subscriptions_stop(fabric_core_handle_t core)
     }
 }
 
-esp_err_t fabric_core_subscription_retry(fabric_core_handle_t core, fabric_core_node *node)
+esp_err_t core_subscription_retry(fabric_core_handle_t core, core_node *node)
 {
     auto *subscription = node->subscription;
     if (!subscription || subscription->handle.state() == subscribe::state_t::terminated)
-        return fabric_core_subscription_start_node(core, node);
+        return core_subscription_start_node(core, node);
     if (subscription->handle.state() == subscribe::state_t::backoff)
-        return fabric_core_from_chip_error(subscription->handle.retry_now());
+        return core_from_chip_error(subscription->handle.retry_now());
     return ESP_OK; // Already connecting or active.
 }
