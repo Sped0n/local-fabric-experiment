@@ -1,5 +1,6 @@
 #pragma once
 #include "fabric_automation.h"
+#include "trace.h"
 
 #define RULE_MAX_STEPS 8
 #define RULE_MAX_DELAY_SECONDS 86400
@@ -16,15 +17,18 @@ typedef struct automation_step {
 
 void automation_steps_free(automation_step_t *steps);
 typedef struct automation_runner automation_runner_t;
-// On failure the current step is borrowed only during the callback.
-typedef void (*automation_runner_done_fn)(void *ctx, unsigned slot, esp_err_t error, unsigned position,
+// The engine serializes start/collect/cancel and keeps at most one outstanding run per rule.
+// Completion takes place on the collecting task. The failed step is borrowed during the call only.
+typedef void (*automation_runner_done_fn)(void *ctx, unsigned slot, const automation_trace_start_t *trace,
+                                          int64_t end_us, esp_err_t error, unsigned position,
                                           const automation_step_t *failed);
-automation_runner_t *automation_runner_create(fabric_manager_handle_t manager, automation_runner_done_fn done,
-                                              void *ctx);
+automation_runner_t *automation_runner_create(fabric_manager_handle_t manager, void (*notify)(void *),
+                                              automation_runner_done_fn done, void *ctx);
 void automation_runner_delete(automation_runner_t *runner);
-// Serialized by the automation owner. Cancelling cannot recall an already submitted Matter command.
-bool automation_runner_active(automation_runner_t *runner, unsigned slot);
-void automation_runner_start(automation_runner_t *runner, unsigned slot, automation_step_t *steps);
-void automation_runner_cancel(automation_runner_t *runner, unsigned slot);
-// Called on the worker task. Returns the earliest remaining monotonic deadline, or INT64_MAX.
-int64_t automation_runner_advance(automation_runner_t *runner);
+bool automation_runner_busy(automation_runner_t *runner, unsigned slot);
+// Takes ownership of steps only on success.
+esp_err_t automation_runner_start(automation_runner_t *runner, unsigned slot, const automation_trace_start_t *trace,
+                                  automation_step_t *steps);
+// Finish an already terminal run or cancel its unstarted steps. Cannot recall a claimed submission.
+bool automation_runner_cancel(automation_runner_t *runner, unsigned slot, automation_trace_start_t *trace);
+void automation_runner_collect(automation_runner_t *runner);

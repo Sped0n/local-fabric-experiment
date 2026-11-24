@@ -1,19 +1,19 @@
 #include "trace.h"
-#include "esp_timer.h"
 #include <stdio.h>
 #include <string.h>
 #include "private/json.h"
 #include "private/utf8.h"
 
 #define CAPACITY CONFIG_FABRIC_AUTOMATION_ACTIVITY_CAPACITY
-void automation_trace_append(automation_trace_ring_t *h, const automation_trace_start_t *start, uint32_t rule_id,
-                             unsigned slot, const char *title, const char *outcome, const char *reason)
+void automation_trace_append(automation_trace_ring_t *h, const automation_trace_start_t *start, int64_t end_us,
+                             uint32_t rule_id, unsigned slot, const char *title, const char *outcome,
+                             const char *reason)
 {
     automation_trace_record_t *r = &h->finished[h->next];
     r->start = *start;
     r->rule_id = rule_id;
     r->slot = slot + 1;
-    r->elapsed_ms = (esp_timer_get_time() - start->start_us) / 1000;
+    r->elapsed_ms = (end_us - start->start_us) / 1000;
     r->outcome = outcome;
     fabric_utf8_copy(r->title, sizeof(r->title), title);
     fabric_utf8_copy(r->reason, sizeof(r->reason), reason);

@@ -8,6 +8,7 @@
 /** @file @brief Private endpoint/cluster device-manager model. */
 
 #include "private/shared_json.h"
+#include "private/alloc.h"
 #include "private/core.h"
 #include "fabric_manager.h"
 #include "manager/activity/activity.h"
@@ -169,7 +170,7 @@ struct report {
     ~report()
     {
         if (clusters != local_clusters)
-            delete[] clusters;
+            fabric_delete_array(clusters, cluster_capacity);
     }
 };
 

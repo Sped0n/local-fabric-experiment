@@ -94,16 +94,16 @@ const data_model::reported_cluster *find_report(const data_model::report &report
 esp_err_t allocate(data_model::device_set &set, size_t device_count, size_t endpoint_count, size_t cluster_count)
 {
     set = {};
-    set.devices = static_cast<data_model::device *>(calloc(device_count, sizeof(data_model::device)));
-    set.endpoints = static_cast<data_model::endpoint *>(calloc(endpoint_count, sizeof(data_model::endpoint)));
-    set.clusters = cluster_count ? new (std::nothrow) data_model::cluster[cluster_count]{} : nullptr;
+    set.devices = static_cast<data_model::device *>(fabric_calloc(device_count, sizeof(data_model::device)));
+    set.endpoints = static_cast<data_model::endpoint *>(fabric_calloc(endpoint_count, sizeof(data_model::endpoint)));
+    set.clusters = fabric_new_array<data_model::cluster>(cluster_count);
+    set.cluster_count = cluster_count;
     if ((device_count && !set.devices) || (endpoint_count && !set.endpoints) || (cluster_count && !set.clusters)) {
         data_model::model::free(&set);
         return ESP_ERR_NO_MEM;
     }
     set.device_count = device_count;
     set.endpoint_count = endpoint_count;
-    set.cluster_count = cluster_count;
     return ESP_OK;
 }
 
@@ -419,7 +419,7 @@ void data_model::model::free(data_model::device_set *set)
 {
     if (!set)
         return;
-    delete[] set->clusters;
+    fabric_delete_array(set->clusters, set->cluster_count);
     ::free(set->endpoints);
     ::free(set->devices);
     *set = {};

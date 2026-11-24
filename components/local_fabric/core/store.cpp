@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "private/core.h"
+#include "private/alloc.h"
 
 #include "esp_check.h"
 #include "esp_random.h"
@@ -82,7 +83,7 @@ esp_err_t core_store_load(fabric_core_handle_t core)
     ESP_RETURN_ON_FALSE(size % sizeof(uint64_t) == 0 && size / sizeof(uint64_t) <= core->config.max_nodes,
                         ESP_ERR_INVALID_SIZE, kTag, "invalid node list");
     core->node_count = size / sizeof(uint64_t);
-    uint64_t *ids = static_cast<uint64_t *>(calloc(core->node_count, sizeof(uint64_t)));
+    uint64_t *ids = static_cast<uint64_t *>(fabric_calloc(core->node_count, sizeof(uint64_t)));
     ESP_RETURN_ON_FALSE(ids || core->node_count == 0, ESP_ERR_NO_MEM, kTag, "allocate node list");
     error = nvs_get_blob(core->nvs, CORE_NODE_IDS_KEY, ids, &size);
     if (error == ESP_OK) {
@@ -96,7 +97,7 @@ esp_err_t core_store_load(fabric_core_handle_t core)
 
 esp_err_t core_store_nodes(fabric_core_handle_t core)
 {
-    uint64_t *ids = static_cast<uint64_t *>(calloc(core->node_count, sizeof(uint64_t)));
+    uint64_t *ids = static_cast<uint64_t *>(fabric_calloc(core->node_count, sizeof(uint64_t)));
     ESP_RETURN_ON_FALSE(ids || core->node_count == 0, ESP_ERR_NO_MEM, kTag, "allocate node list");
     for (size_t i = 0; i < core->node_count; ++i) {
         ids[i] = core->nodes[i].node_id;

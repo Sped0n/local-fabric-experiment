@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "private/core.h"
+#include "private/alloc.h"
 
 #include "cJSON.h"
 #include "esp_matter.h"
@@ -266,9 +267,16 @@ public:
     using status_operation::status_operation;
     CHIP_ERROR start(const fabric_core_command_path_t &p, const char *args)
     {
-        char *wrapped = nullptr;
-        if (asprintf(&wrapped, "{\"0:OBJ\":%s}", args) < 0)
+        constexpr char prefix[] = "{\"0:OBJ\":";
+        size_t size, len = strlen(args);
+        if (__builtin_add_overflow(len, sizeof(prefix) + 1, &size))
             return CHIP_ERROR_NO_MEMORY;
+        char *wrapped = static_cast<char *>(fabric_malloc(size));
+        if (!wrapped)
+            return CHIP_ERROR_NO_MEMORY;
+        memcpy(wrapped, prefix, sizeof(prefix) - 1);
+        memcpy(wrapped + sizeof(prefix) - 1, args, len);
+        memcpy(wrapped + size - 2, "}", 2);
         client::json_encodable fields(wrapped);
         client::invoke_command::request_t request = {p.endpoint.endpoint_id, p.cluster_id, p.command_id, &fields, {}};
         CHIP_ERROR err = interaction.start(target(), request, this);

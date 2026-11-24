@@ -1,4 +1,4 @@
-#include "esp_heap_caps.h"
+#include "private/alloc.h"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
@@ -31,7 +31,6 @@ typedef struct {
     unsigned count;
     uint32_t id;
     char title[65];
-    automation_trace_start_t run; // Nonzero id only until the sequence terminates.
     bool named, clock;
     uint32_t devices;
     bool enabled;
@@ -113,7 +112,8 @@ static void *vm_alloc(void *ctx, void *ptr, size_t old, size_t size)
     }
     if (size > LUA_BYTES - (r->allocated - old))
         return NULL;
-    void *p = heap_caps_realloc(ptr, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    // A rule may grow its VM to 64 KiB. Fail within the Lua budget rather than consuming the system heap.
+    void *p = heap_caps_realloc(ptr, size, FABRIC_EXTERNAL_CAPS);
     if (p)
         r->allocated = r->allocated - old + size;
     return p;
@@ -223,7 +223,7 @@ static automation_step_t *append_step(lua_State *L)
     invocation_t *c = context(L);
     if (!c || c->step_count >= RULE_MAX_STEPS)
         luaL_error(L, "at most eight action steps");
-    automation_step_t *p = heap_caps_calloc(1, sizeof(*p), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    automation_step_t *p = fabric_calloc(1, sizeof(*p));
     if (!p)
         luaL_error(L, "out of memory");
     if (c->last)
@@ -373,26 +373,29 @@ static bool vm_call(invocation_t *c, lua_CFunction fn, const char *body)
     cJSON_Delete(c->scratch);
     return rc == LUA_OK || c->blocked;
 }
-static void finish_trace(fabric_automation_t a, unsigned slot, const char *outcome, const char *reason)
+static void finish_trace(fabric_automation_t a, unsigned slot, const automation_trace_start_t *start, int64_t end_us,
+                         const char *outcome, const char *reason)
 {
     rule_t *r = a->slots[slot];
-    automation_trace_append(a->trace, &r->run, r->id, slot, r->title, outcome, reason);
-    r->run.id = 0;
+    automation_trace_append(a->trace, start, end_us, r->id, slot, r->title, outcome, reason);
     if (a->changed)
         a->changed(true);
 }
-static void action_done(void *ctx, unsigned slot, esp_err_t err, unsigned position, const automation_step_t *failed)
+static void action_done(void *ctx, unsigned slot, const automation_trace_start_t *trace, int64_t end_us, esp_err_t err,
+                        unsigned position, const automation_step_t *failed)
 {
     fabric_automation_t a = ctx;
     char reason[160] = "";
     if (err != ESP_OK) {
-        if (failed->hook)
+        if (!failed)
+            snprintf(reason, sizeof(reason), "Cannot start sequence: %s", esp_err_to_name(err));
+        else if (failed->hook)
             snprintf(reason, sizeof(reason), "Step %u: %s: %s", position, failed->hook->name, esp_err_to_name(err));
         else
             snprintf(reason, sizeof(reason), "Step %u: #%lu/%u %s.%s: %s", position, (unsigned long)failed->device,
                      failed->endpoint, failed->cluster, failed->name, esp_err_to_name(err));
     }
-    finish_trace(a, slot, err == ESP_OK ? "completed" : "failed", reason);
+    finish_trace(a, slot, trace, end_us, err == ESP_OK ? "completed" : "failed", reason);
     rule_t *r = a->slots[slot];
     const char *msg = err == ESP_OK ? "completed" : esp_err_to_name(err);
     if (strcmp(msg, r->diagnostic)) {
@@ -449,7 +452,7 @@ static bool dispatch_value(fabric_automation_t a, unsigned slot, rule_t *r, cons
         return false;
     cJSON *next = value && !cJSON_IsNull(value) ? cJSON_Duplicate(value, true) : NULL;
     bool changed = !reset && r->previous && next;
-    bool run = changed && !automation_runner_active(a->runner, slot);
+    bool run = changed && !automation_runner_busy(a->runner, slot);
     if (run) {
         invocation_t c = {.service = a, .before = r->previous, .current = next, .rule = r};
         int64_t start = esp_timer_get_time();
@@ -464,14 +467,16 @@ static bool dispatch_value(fabric_automation_t a, unsigned slot, rule_t *r, cons
             ++a->trace->next_id;
             if (!a->trace->next_id)
                 ++a->trace->next_id;
-            r->run = (automation_trace_start_t){
+            automation_trace_start_t trace = {
                 .id = a->trace->next_id, .start_us = start, .wall = a->clock_synced ? time(NULL) : 0};
-            describe_trigger(&r->run, &c);
+            describe_trigger(&trace, &c);
             if (!ok || c.blocked) {
-                finish_trace(a, slot, ok ? "skipped" : "failed", c.diagnostic);
+                finish_trace(a, slot, &trace, esp_timer_get_time(), ok ? "skipped" : "failed", c.diagnostic);
                 automation_steps_free(c.first);
-            } else
-                automation_runner_start(a->runner, slot, c.first);
+            } else if (automation_runner_start(a->runner, slot, &trace, c.first) != ESP_OK) {
+                action_done(a, slot, &trace, esp_timer_get_time(), ESP_ERR_NO_MEM, 0, NULL);
+                automation_steps_free(c.first);
+            }
         }
     }
     cJSON_Delete(r->previous);
@@ -483,6 +488,10 @@ static void wake(void *ctx, uint32_t devices)
 {
     fabric_automation_t a = ctx;
     xTaskNotify(a->worker, devices, eSetBits);
+}
+static void actions_finished(void *ctx)
+{
+    wake(ctx, 0);
 }
 static void devices_changed(void *ctx, unsigned views, uint32_t devices)
 {
@@ -557,16 +566,12 @@ static void worker(void *ctx)
         xTaskNotifyWait(0, UINT32_MAX, &mask, wait);
         xSemaphoreTake(a->mutex, portMAX_DELAY);
         if (a->stop) {
-            for (unsigned i = 0; i < SLOT_COUNT; i++) automation_runner_cancel(a->runner, i);
-            automation_runner_advance(a->runner);
-            bool pending = false;
-            for (unsigned i = 0; i < SLOT_COUNT; i++) pending |= automation_runner_active(a->runner, i);
             xSemaphoreGive(a->mutex);
-            if (!pending)
-                break;
-            wait = portMAX_DELAY;
-            continue;
+            automation_runner_delete(a->runner); // Drain callbacks before releasing the evaluation task handle.
+            a->runner = NULL;
+            break;
         }
+        automation_runner_collect(a->runner);
         bool watches_clock = false;
         for (unsigned i = 0; i < SLOT_COUNT; i++) {
             rule_t *r = a->slots[i];
@@ -607,19 +612,13 @@ static void worker(void *ctx)
             }
             cJSON_Delete(values);
         }
-        int64_t deadline = automation_runner_advance(a->runner);
 #if CONFIG_FABRIC_AUTOMATION_TIMING
         if (tick && !reset)
             ESP_LOGI("rule_timing", "minute=%lld calls=%u dispatch_us=%lld batch_us=%lld", (long long)minute,
                      executions, (long long)lua_us, (long long)(esp_timer_get_time() - start));
 #endif
         last = minute;
-        int64_t left = deadline == INT64_MAX ? INT64_MAX : deadline - esp_timer_get_time();
-        if (now >= 0) {
-            int64_t wall_left = (minute + 1) * MINUTE_US - wall_us();
-            if (wall_left < left)
-                left = wall_left;
-        }
+        int64_t left = now < 0 ? INT64_MAX : (minute + 1) * MINUTE_US - wall_us();
         wait = left == INT64_MAX ? portMAX_DELAY : left <= 0 ? 0 : pdMS_TO_TICKS((left + 999) / 1000) + 1;
         xSemaphoreGive(a->mutex);
     }
@@ -655,7 +654,7 @@ static esp_err_t prepare(fabric_automation_t a, const char *body, bool validate,
         cJSON_Delete(def);
         return ESP_ERR_INVALID_ARG;
     }
-    rule_t *r = heap_caps_calloc(1, sizeof(*r) + count * sizeof(input_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    rule_t *r = fabric_calloc(1, sizeof(*r) + count * sizeof(input_t));
     esp_err_t err = ESP_ERR_INVALID_ARG;
     if (!r) {
         cJSON_Delete(def);
@@ -717,7 +716,7 @@ static esp_err_t prepare(fabric_automation_t a, const char *body, bool validate,
         snprintf(msg, size, "%s", call.diagnostic);
         goto failed;
     }
-    r->body = heap_caps_malloc(strlen(source) + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    r->body = fabric_malloc(strlen(source) + 1);
     if (r->body)
         strcpy(r->body, source);
     r->definition = cJSON_PrintUnformatted(def);
@@ -756,11 +755,11 @@ esp_err_t fabric_automation_save(fabric_automation_t a, unsigned slot, const cha
         err = nvs_commit(a->storage);
     if (err == ESP_OK) {
         unsigned i = slot - 1;
-        if (a->slots[i] && a->slots[i]->run.id)
-            finish_trace(a, i, "cancelled", body ? "rule replaced" : "rule removed");
+        automation_trace_start_t trace;
+        if (automation_runner_cancel(a->runner, i, &trace))
+            finish_trace(a, i, &trace, esp_timer_get_time(), "cancelled", body ? "rule replaced" : "rule removed");
         if (r)
             r->id = a->slots[i] ? a->slots[i]->id : ++a->next_rule_id;
-        automation_runner_cancel(a->runner, slot - 1);
         destroy(a->slots[slot - 1]);
         a->slots[slot - 1] = r;
         r = NULL;
@@ -787,8 +786,8 @@ esp_err_t fabric_automation_init(fabric_manager_handle_t manager, const fabric_a
     a->manager = manager;
     a->hooks = hooks;
     a->hook_count = count;
-    a->trace = heap_caps_calloc(1, sizeof(*a->trace), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    a->runner = automation_runner_create(a->manager, action_done, a);
+    a->trace = fabric_calloc(1, sizeof(*a->trace));
+    a->runner = automation_runner_create(a->manager, actions_finished, action_done, a);
     a->mutex = xSemaphoreCreateMutex();
     a->done = xSemaphoreCreateBinary();
     esp_err_t err = a->trace && a->runner && a->mutex && a->done ? nvs_flash_init_partition("rules") : ESP_ERR_NO_MEM;
@@ -809,7 +808,7 @@ esp_err_t fabric_automation_init(fabric_manager_handle_t manager, const fabric_a
             err = ESP_ERR_INVALID_SIZE;
             break;
         }
-        char *body = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        char *body = fabric_malloc(n);
         err = body ? nvs_get_str(a->storage, name, body, &n) : ESP_ERR_NO_MEM;
         char msg[96];
         if (err == ESP_OK)

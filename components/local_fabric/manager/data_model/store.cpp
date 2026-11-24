@@ -93,7 +93,7 @@ esp_err_t data_model::store::load(fabric_manager_handle_t manager, data_model::d
     ESP_RETURN_ON_ERROR(error, kTag, "query state");
     ESP_RETURN_ON_FALSE(size >= sizeof(store_header), ESP_ERR_INVALID_SIZE, kTag, "state is truncated");
 
-    auto *bytes = static_cast<uint8_t *>(malloc(size));
+    auto *bytes = static_cast<uint8_t *>(fabric_malloc(size));
     ESP_RETURN_ON_FALSE(bytes, ESP_ERR_NO_MEM, kTag, "allocate state");
     error = nvs_get_blob(manager->nvs, MANAGER_NVS_KEY, bytes, &size);
     if (error != ESP_OK) {
@@ -111,7 +111,7 @@ esp_err_t data_model::store::load(fabric_manager_handle_t manager, data_model::d
     }
 
     auto *devices = header->record_count
-        ? static_cast<data_model::device *>(calloc(header->record_count, sizeof(data_model::device)))
+        ? static_cast<data_model::device *>(fabric_calloc(header->record_count, sizeof(data_model::device)))
         : nullptr;
     if (header->record_count && !devices) {
         free(bytes);
@@ -133,7 +133,7 @@ esp_err_t data_model::store::save(fabric_manager_handle_t manager, const data_mo
     ESP_RETURN_ON_FALSE(manager && (devices || device_count == 0) && device_count <= CONFIG_FABRIC_MANAGER_MAX_DEVICES,
                         ESP_ERR_INVALID_ARG, kTag, "invalid state");
     const size_t size = sizeof(store_header) + device_count * sizeof(store_record);
-    auto *bytes = static_cast<uint8_t *>(calloc(1, size));
+    auto *bytes = static_cast<uint8_t *>(fabric_calloc(1, size));
     ESP_RETURN_ON_FALSE(bytes, ESP_ERR_NO_MEM, kTag, "allocate state");
     auto *header = reinterpret_cast<store_header *>(bytes);
     auto *records = reinterpret_cast<store_record *>(bytes + sizeof(*header));

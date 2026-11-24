@@ -63,6 +63,82 @@ void update(fabric_manager *manager, int16_t value, bool initial = false, esp_er
     data_model::report_end(nullptr, node, outcome, initial, manager);
 }
 
+#if CONFIG_FABRIC_AUTOMATION
+// Hold an accepted command at the adapter boundary. No hardware timing assumptions: the test decides
+// when submission returns and when the old reply arrives, including an inline callback.
+void test_inflight_edit(fabric_manager *manager, fabric_automation_t automation, unsigned device,
+                        SemaphoreHandle_t fired)
+{
+    static SemaphoreHandle_t entered, release;
+    entered = xSemaphoreCreateBinary();
+    release = xSemaphoreCreateBinary();
+    assert(entered && release);
+    data_model::cluster *target = nullptr;
+    for (size_t i = 0; i < manager->set.cluster_count; ++i)
+        if (manager->set.clusters[i].adapter->cluster_id == 0x402)
+            target = &manager->set.clusters[i];
+    assert(target);
+    auto *original = target->adapter;
+    auto adapter = *original;
+    adapter.invoke_action = [](fabric_core_handle_t, uint64_t, uint16_t, const data_model::cluster_state *,
+                               const char *, const cJSON *, fabric_core_completion_cb_t done, void *ctx) -> esp_err_t {
+        xSemaphoreGive(entered);
+        assert(xSemaphoreTake(release, pdMS_TO_TICKS(3000)) == pdTRUE);
+        done(ctx, ESP_OK);
+        return ESP_OK;
+    };
+    {
+        data_model::lock_guard lock(manager->state_mutex);
+        target->adapter = &adapter;
+    }
+    const auto save = [&](unsigned slot, const char *title, const char *source) {
+        char definition[512], diagnostic[120];
+        snprintf(
+            definition, sizeof(definition),
+            R"({"enabled":true,"title":"%s","when":{"device":%u,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"%s"})",
+            title, device, source);
+        ESP_ERROR_CHECK(fabric_automation_save(automation, slot, definition, diagnostic, sizeof(diagnostic)));
+    };
+    const auto observed = [&](const char *needle) {
+        for (int i = 0; i < 100; ++i) {
+            char *runs = nullptr;
+            ESP_ERROR_CHECK(fabric_automation_runs(automation, 0, &runs));
+            bool found = strstr(runs, needle);
+            free(runs);
+            if (found)
+                return true;
+            vTaskDelay(1);
+        }
+        return false;
+    };
+    char source[192];
+    snprintf(source, sizeof(source),
+             "matter.invoke_action(%u,1,'temperature_measurement','hold',{}); automation.invoke_local('record',{})",
+             device);
+    save(1, "held submission", source);
+    save(2, "evaluation barrier", "automation.skip('sample',event.current)");
+    vTaskDelay(pdMS_TO_TICKS(60));
+    update(manager, 1120);
+    assert(xSemaphoreTake(entered, pdMS_TO_TICKS(500)) == pdTRUE);
+    update(manager, 1121);
+    assert(observed("sample: observed 1121")); // Evaluation progressed while submission was stalled.
+    save(1, "replacement", "automation.invoke_local('record',{})");
+    assert(observed("rule replaced"));
+    update(manager, 1122);
+    assert(observed("sample: observed 1122")); // Old run still owns its claimed command, even after edit.
+    xSemaphoreGive(release);
+    assert(xSemaphoreTake(fired, pdMS_TO_TICKS(120)) == pdFALSE);
+    update(manager, 1123);
+    assert(xSemaphoreTake(fired, pdMS_TO_TICKS(500)) == pdTRUE);
+    assert(observed("replacement"));
+    {
+        data_model::lock_guard lock(manager->state_mutex);
+        target->adapter = original;
+    }
+    vSemaphoreDelete(entered);
+    vSemaphoreDelete(release);
+}
+#endif
 } // namespace
 
 extern "C" void app_main()
@@ -172,6 +248,9 @@ extern "C" void app_main()
     // A full-state reader can finish encoding its original view after a topology replacement.
     data_model::device_set snapshot{};
     ESP_ERROR_CHECK(data_model::model::snapshot(manager.set, &snapshot));
+    assert(esp_ptr_external_ram(snapshot.devices) && esp_ptr_external_ram(snapshot.endpoints) &&
+           esp_ptr_external_ram(snapshot.clusters));
+    assert(reinterpret_cast<uintptr_t>(snapshot.clusters) % alignof(data_model::cluster) == 0);
     char *expected_state = nullptr;
     ESP_ERROR_CHECK(fabric_manager_devices_json(&manager, FABRIC_DEVICE_STATE, &expected_state));
     // Only local temperature was primed; the old heating setpoint must not cross the subscription gap.
@@ -484,6 +563,7 @@ extern "C" void app_main()
     free(json);
     assert(!cJSON_GetArraySize(cJSON_GetObjectItem(index, "finished")));
     cJSON_Delete(index);
+    test_inflight_edit(&manager, automation, id, fired);
     fabric_automation_close(automation);
     // In this isolated emulator partition, restore must distinguish an oversized record from allocator failure.
     nvs_handle_t rules;

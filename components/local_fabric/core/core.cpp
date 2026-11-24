@@ -4,9 +4,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "private/core.h"
+#include "private/alloc.h"
 
 #include "esp_check.h"
-#include "esp_heap_caps.h"
 #include "esp_matter.h"
 
 #include <platform/PlatformManager.h>
@@ -56,22 +56,14 @@ esp_err_t fabric_core_create(const fabric_core_config_t *config, fabric_core_han
     ESP_RETURN_ON_FALSE(core_claim_instance(), ESP_ERR_INVALID_STATE, kTag, "Matter controller already claimed");
 
     *out_core = nullptr;
-    auto *core = static_cast<fabric_core_handle_t>(
-        heap_caps_calloc(1, sizeof(struct fabric_core), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    if (core == nullptr) {
-        core = static_cast<fabric_core_handle_t>(calloc(1, sizeof(*core)));
-    }
+    auto *core = static_cast<fabric_core_handle_t>(fabric_calloc(1, sizeof(struct fabric_core)));
     if (core == nullptr) {
         core_release_instance();
         return ESP_ERR_NO_MEM;
     }
 
     core->config = *config;
-    core->nodes = static_cast<core_node *>(
-        heap_caps_calloc(config->max_nodes, sizeof(*core->nodes), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    if (core->nodes == nullptr) {
-        core->nodes = static_cast<core_node *>(calloc(config->max_nodes, sizeof(*core->nodes)));
-    }
+    core->nodes = static_cast<core_node *>(fabric_calloc(config->max_nodes, sizeof(*core->nodes)));
     core->stop_event = xSemaphoreCreateBinary();
     if (core->nodes == nullptr || core->stop_event == nullptr) {
         if (core->stop_event != nullptr) {

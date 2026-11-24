@@ -75,7 +75,7 @@ esp_err_t fabric_manager_activity_json(fabric_manager_handle_t manager, char **o
     if (!manager || !out)
         return ESP_ERR_INVALID_ARG;
     *out = nullptr;
-    auto *snapshot = static_cast<device_activity_t *>(malloc(sizeof(device_activity_t)));
+    auto *snapshot = static_cast<device_activity_t *>(fabric_malloc(sizeof(device_activity_t)));
     if (!snapshot)
         return ESP_ERR_NO_MEM;
     {

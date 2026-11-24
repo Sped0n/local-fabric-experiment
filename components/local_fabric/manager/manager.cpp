@@ -60,7 +60,7 @@ void on_node_set_changed(fabric_core_handle_t, void *user_ctx)
     if (error != ESP_OK && error != ESP_ERR_INVALID_SIZE)
         return;
     if (node_count != 0) {
-        node_ids = static_cast<uint64_t *>(calloc(node_count, sizeof(uint64_t)));
+        node_ids = static_cast<uint64_t *>(fabric_calloc(node_count, sizeof(uint64_t)));
         if (!node_ids)
             return;
         error = fabric_core_get_node_ids(manager->core, node_ids, node_count, &node_count);
@@ -130,7 +130,7 @@ esp_err_t fabric_manager_create(fabric_core_handle_t core, fabric_manager_handle
 {
     ESP_RETURN_ON_FALSE(core && out_manager, ESP_ERR_INVALID_ARG, kTag, "invalid create arguments");
     *out_manager = nullptr;
-    auto manager = static_cast<fabric_manager_handle_t>(calloc(1, sizeof(struct fabric_manager)));
+    auto manager = static_cast<fabric_manager_handle_t>(fabric_calloc(1, sizeof(struct fabric_manager)));
     ESP_RETURN_ON_FALSE(manager, ESP_ERR_NO_MEM, kTag, "allocate device manager");
     manager->core = core;
     manager->state_mutex = xSemaphoreCreateMutex();

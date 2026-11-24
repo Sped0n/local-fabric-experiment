@@ -6,7 +6,6 @@
 #include "private/manager.h"
 
 #include "esp_check.h"
-#include "esp_heap_caps.h"
 #include "esp_log.h"
 
 #include <app-common/zap-generated/cluster-objects.h>
@@ -300,7 +299,7 @@ data_model::reported_cluster *get_report_cluster(fabric_manager_handle_t manager
     }
     if (transaction.cluster_count == transaction.cluster_capacity) {
         const size_t capacity = std::min<size_t>(2 * transaction.cluster_capacity, MANAGER_REPORT_CLUSTERS_MAX);
-        auto *larger = new (std::nothrow) data_model::reported_cluster[capacity]{};
+        auto *larger = fabric_new_array<data_model::reported_cluster>(capacity);
         if (!larger) {
             transaction.overflowed = true; // Never commit a partial report.
             return nullptr;
@@ -308,7 +307,7 @@ data_model::reported_cluster *get_report_cluster(fabric_manager_handle_t manager
         for (size_t i = 0; i < transaction.cluster_count; ++i)
             larger[i] = std::move(transaction.clusters[i]);
         if (transaction.clusters != transaction.local_clusters)
-            delete[] transaction.clusters;
+            fabric_delete_array(transaction.clusters, transaction.cluster_capacity);
         transaction.clusters = larger;
         transaction.cluster_capacity = capacity;
     }
@@ -432,8 +431,7 @@ esp_err_t apply_change_report(fabric_manager_handle_t manager, const data_model:
 
 void data_model::free_report(report *transaction)
 {
-    transaction->~report();
-    free(transaction);
+    fabric_delete_array(transaction, 1);
 }
 
 void data_model::report_begin(fabric_core_handle_t, uint64_t node_id, bool priming, void *user_ctx)
@@ -441,13 +439,8 @@ void data_model::report_begin(fabric_core_handle_t, uint64_t node_id, bool primi
     auto manager = static_cast<fabric_manager_handle_t>(user_ctx);
     if (!manager || find_report(manager, node_id))
         return;
-    auto *transaction = static_cast<data_model::report *>(
-        heap_caps_malloc(sizeof(data_model::report), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    if (!transaction) {
-        transaction = static_cast<data_model::report *>(malloc(sizeof(*transaction)));
-    }
+    auto *transaction = fabric_new_array<data_model::report>(1);
     if (transaction) {
-        new (transaction) data_model::report{};
         transaction->node_id = node_id;
         transaction->priming = priming;
         transaction->next = manager->reports;

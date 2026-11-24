@@ -3,9 +3,9 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-// One owner serializes configuration calls. Rule tasks never hold CHIP locks.
+// One owner serializes configuration calls. Evaluation does not submit Matter commands.
 typedef struct fabric_automation *fabric_automation_t;
-/** Runs on the shared worker. Copy any retained arguments before returning.
+/** Runs on the action worker. Copy any retained arguments before returning.
  * Return ESP_OK on acceptance, or an error (e.g. ESP_ERR_TIMEOUT if full).
  * Never wait for queue capacity, I/O or agent completion. */
 typedef esp_err_t (*fabric_automation_enqueue_fn)(void *ctx, const char *arguments_json);
