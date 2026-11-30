@@ -1,0 +1,7 @@
+{
+  "name": "local-fabric-mcp-interop",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node interop.mjs" },
+  "dependencies": { "@modelcontextprotocol/client": "2.4.0" }
+}

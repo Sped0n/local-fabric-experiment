@@ -57,12 +57,16 @@ esp_err_t mcp_error(httpd_req_t *r, const char *id, int code, const char *messag
     const char *part = error;
     return reply(r, id, "error", &part, 1);
 }
-static bool matches(httpd_req_t *r, const char *header, const char *expected, bool encoded)
+enum header_mode { HEADER_REQUIRED, HEADER_OPTIONAL, HEADER_ENCODED };
+static bool matches(httpd_req_t *r, const char *header, const char *expected, enum header_mode mode)
 {
     char value[256];
-    if (!expected || httpd_req_get_hdr_value_str(r, header, value, sizeof(value)) != ESP_OK)
+    esp_err_t err = httpd_req_get_hdr_value_str(r, header, value, sizeof(value));
+    if (mode == HEADER_OPTIONAL && err == ESP_ERR_NOT_FOUND)
+        return true;
+    if (!expected || err != ESP_OK)
         return false;
-    if (encoded && !strncmp(value, "=?base64?", 9)) {
+    if (mode == HEADER_ENCODED && !strncmp(value, "=?base64?", 9)) {
         size_t len = strlen(value), n = 0;
         unsigned char bytes[192];
         return len >= 11 && !strcmp(value + len - 2, "?=") &&
@@ -75,16 +79,28 @@ static const char *string(const cJSON *obj, const char *key)
 {
     return cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(obj, key));
 }
+static bool valid_id(const cJSON *item)
+{
+    return cJSON_IsString(item) ||
+        (cJSON_IsNumber(item) && isfinite(item->valuedouble) && trunc(item->valuedouble) == item->valuedouble);
+}
 static esp_err_t dispatch(httpd_req_t *r, const cJSON *obj, const char *id)
 {
     const cJSON *params = cJSON_GetObjectItemCaseSensitive(obj, "params"),
                 *meta = cJSON_GetObjectItemCaseSensitive(params, "_meta");
     const char *method = string(obj, "method"), *version = string(meta, MCP_META "protocolVersion");
-    if (!method || !string(obj, "jsonrpc") || strcmp(string(obj, "jsonrpc"), "2.0") || !id)
+    if (!method || !string(obj, "jsonrpc") || strcmp(string(obj, "jsonrpc"), "2.0"))
         return mcp_error(r, "null", -32600, "Invalid request");
+    const bool cancel_notice = !id && !strcmp(method, "notifications/cancelled") &&
+        !cJSON_GetObjectItemCaseSensitive(obj, "id");
+    if (!id && !cancel_notice)
+        return mcp_error(r, "null", -32600, "Invalid request");
+    if (cancel_notice)
+        id = "null"; // Only used for error responses. An accepted notification has no response body.
     const char *key = !strcmp(method, "tools/call") ? "name" : !strcmp(method, "resources/read") ? "uri" : NULL;
-    if (!matches(r, "MCP-Protocol-Version", version, false) || !matches(r, "Mcp-Method", method, false) ||
-        (key && !matches(r, "Mcp-Name", string(params, key), true)))
+    if (!matches(r, "MCP-Protocol-Version", version, HEADER_REQUIRED) ||
+        !matches(r, "Mcp-Method", method, cancel_notice ? HEADER_OPTIONAL : HEADER_REQUIRED) ||
+        (key && !matches(r, "Mcp-Name", string(params, key), HEADER_ENCODED)))
         return mcp_error(r, id, -32020, "Missing or mismatched request header");
     if (strcmp(version, MCP_VERSION)) {
         char *requested = cJSON_PrintUnformatted(cJSON_GetObjectItemCaseSensitive(meta, MCP_META "protocolVersion")),
@@ -105,6 +121,14 @@ static esp_err_t dispatch(httpd_req_t *r, const cJSON *obj, const char *id)
     if (!string(client, "name") || !string(client, "version") ||
         !cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(meta, MCP_META "clientCapabilities")))
         return mcp_error(r, id, -32602, "Missing client metadata");
+    if (cancel_notice) {
+        const cJSON *reason = cJSON_GetObjectItemCaseSensitive(params, "reason");
+        if (!valid_id(cJSON_GetObjectItemCaseSensitive(params, "requestId")) || (reason && !cJSON_IsString(reason)))
+            return mcp_error(r, id, -32602, "Invalid cancellation parameters");
+        // SDK 2.4 also posts this after closing SSE. Request IDs are not shared stream handles.
+        httpd_resp_set_status(r, "202 Accepted");
+        return httpd_resp_send(r, NULL, 0);
+    }
     if (!strcmp(method, "subscriptions/listen"))
         return mcp_subscriptions_listen(r, id, params);
     return mcp_catalog_request(r, id, method, params);
@@ -175,8 +199,7 @@ static esp_err_t route(httpd_req_t *r)
     if (!obj)
         return mcp_error(r, "null", -32700, "Invalid JSON");
     const cJSON *item = cJSON_GetObjectItemCaseSensitive(obj, "id");
-    bool valid = cJSON_IsString(item) ||
-        (cJSON_IsNumber(item) && isfinite(item->valuedouble) && trunc(item->valuedouble) == item->valuedouble);
+    bool valid = valid_id(item);
     char *id = valid ? cJSON_PrintUnformatted(item) : NULL;
     esp_err_t err = valid && !id ? mcp_unavailable(r) : dispatch(r, obj, id);
     cJSON_free(id);

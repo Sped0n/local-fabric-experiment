@@ -113,8 +113,9 @@ const schema = tools.find((t) => t.name === "rule.save").inputSchema.properties;
 assert.equal(schema.slot.maximum, 32);
 assert(schema.definition.required.includes("when"));
 const signal = AbortSignal.timeout(20000);
-const first = client.watch([uri], AbortSignal.any([a.signal, signal])),
-  second = client.watch([uri], AbortSignal.any([b.signal, signal]));
+// Both clients start at request ID 1. Stream lifetimes must still be independent.
+const first = createClient(token, url).watch([uri], AbortSignal.any([a.signal, signal])),
+  second = createClient(token, url).watch([uri], AbortSignal.any([b.signal, signal]));
 try {
   for (const s of [first, second])
     assert.deepEqual((await s.next()).value, { initial: true, uris: [uri] });
@@ -130,6 +131,24 @@ try {
     assert.deepEqual((await s.next()).value, { initial: false, uris: [uri] });
   a.abort();
   await first.return();
+  // A late notification for the first stream must not close the second.
+  const cancellation = (requestId, modify) =>
+    post("notifications/cancelled", { requestId }, (req) => {
+      const body = JSON.parse(req.body);
+      delete body.id;
+      req.body = JSON.stringify(body);
+      delete req.headers["Mcp-Method"];
+      modify?.(req);
+    });
+  const ack = await cancellation(1);
+  assert.equal(ack.status, 202);
+  assert.equal(await ack.text(), "");
+  await checkError(await cancellation(null), 400, -32602);
+  await checkError(
+    await cancellation(1, (req) => (req.headers["Mcp-Method"] = "ping")),
+    400,
+    -32020,
+  );
   assert.deepEqual((await second.next()).value, {
     initial: false,
     uris: [uri],
