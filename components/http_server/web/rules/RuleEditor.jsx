@@ -69,7 +69,7 @@ export function RuleEditor(p) {
             <ul class="rule-list">
               <For
                 each={rules().filter(Boolean)}
-                fallback={<li>No rules yet. Create one to get started.</li>}
+                fallback={<li>No rules yet.</li>}
               >
                 {(row) => (
                   <li>
@@ -364,9 +364,7 @@ function Editor(p) {
             }
           >
             <fieldset class="conditions">
-              <legend>
-                Only if <small>Optional</small>
-              </legend>
+              <legend>Only if</legend>
               <For keyed={false} each={draft().conditions}>
                 {(c, i) => {
                   const update = (v) =>

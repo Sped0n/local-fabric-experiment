@@ -26,10 +26,6 @@ function Login(p) {
       <section class="page">
         <div class="page-header">
           <h1>Local Fabric</h1>
-          <p>
-            Connect with the access token from <code>fabric token</code> on the
-            board’s UART.
-          </p>
         </div>
         <div class="page-body">
           <output aria-live="polite">{notice()}</output>
@@ -58,7 +54,7 @@ function Login(p) {
             }}
           >
             <label>
-              Board access token
+              Access token (UART: <code>fabric token</code>)
               <input
                 name="secret"
                 type="password"
@@ -98,15 +94,12 @@ function SettingsPage(p) {
       if (!res.ok) throw Error(res.status + " " + (await res.text()));
       p.onReplace(await res.text());
       clearToken(secret);
-      setNotice("Token replaced. Copy the new token, then reconnect.");
     } finally {
       setRotating(false);
     }
   }
   return (
     <section>
-      <h2>Access token</h2>
-      <p>Rotating the token replaces it for every client of this board.</p>
       <button
         disabled={link() !== "Live" || rotating()}
         onClick={() => attempt(rotate)}
@@ -136,7 +129,6 @@ function Commissioning() {
         ← Devices
       </a>
       <h1>Pair a device</h1>
-      <p>Enter the Matter onboarding code to add a device to this fabric.</p>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -157,7 +149,6 @@ function Commissioning() {
       </form>
       <output>{message()}</output>
       <p>Board membership: {status()?.membership ?? "—"}</p>
-      <a href="#devices">View devices</a>
     </section>
   );
 }

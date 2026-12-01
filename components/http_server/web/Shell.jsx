@@ -2,20 +2,11 @@ import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
 import { link, notice, rules } from "./connection.js";
 
 const pages = {
-  status: ["System Status", "Live board health, hardware and firmware."],
-  settings: ["System Settings", "Manage access to this board."],
-  devices: [
-    "Devices",
-    "Control devices by room. Open a device for activity and settings.",
-  ],
-  activity: [
-    "Activity",
-    "Recent property changes reported by devices on this fabric.",
-  ],
-  automation: [
-    "Automation",
-    "Edit rules and inspect their finished evaluation traces.",
-  ],
+  status: "System Status",
+  settings: "System Settings",
+  devices: "Devices",
+  activity: "Activity",
+  automation: "Automation",
 };
 const system = ["status", "settings"];
 const matter = ["devices", "activity", "automation"];
@@ -94,13 +85,13 @@ export function Shell(p) {
             (id === "automation" && page() !== "automation" ? ruleRoute() : id)
           }
           aria-current={page() === id ? "page" : undefined}
-          title={pages[id][0]}
+          title={pages[id]}
           onClick={() => {
             if (drawer.open) drawer.close();
           }}
         >
           {!nested && <Icon name={id} />}
-          <span>{pages[id][0]}</span>
+          <span>{pages[id]}</span>
         </a>
       );
     }
@@ -187,8 +178,7 @@ export function Shell(p) {
             <section class="page" data-page={page()}>
               <Show when={page() !== "devices" && page() !== "automation"}>
                 <div class="page-header">
-                  <h1>{pages[page()][0]}</h1>
-                  <p>{pages[page()][1]}</p>
+                  <h1>{pages[page()]}</h1>
                 </div>
               </Show>
               <div class="page-body">

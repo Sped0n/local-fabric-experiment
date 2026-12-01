@@ -2,6 +2,8 @@ import { For, Show } from "solid-js";
 import { Fields, parameters } from "../fields.jsx";
 import { capabilityName, reading } from "./capabilities.js";
 import { SetpointControl } from "./SetpointControl.jsx";
+import { VacuumControls } from "./VacuumControls.jsx";
+import { cleanMode, operation, runMode } from "./types/Vacuum.js";
 
 function PropertyControl(p) {
   const row = p.row,
@@ -31,7 +33,9 @@ function PropertyControl(p) {
               fallback={
                 <Show
                   when={p.writable && row.stepper}
-                  fallback={<strong>{reading(row.cluster, key, prop())}</strong>}
+                  fallback={
+                    <strong>{reading(row.cluster, key, prop())}</strong>
+                  }
                 >
                   <SetpointControl
                     label={name()}
@@ -91,6 +95,7 @@ function PropertyControl(p) {
         when={
           p.writable &&
           !row.stepper &&
+          !schema()?.enum &&
           schema()?.min != null &&
           schema()?.max != null
         }
@@ -118,6 +123,8 @@ function PropertyControl(p) {
 // Render each advertised property and command once. Unmapped capabilities stay usable.
 export function EndpointControls(p) {
   const clusters = () => p.endpoint.clusters ?? {};
+  const vacuumCluster = (key) =>
+    key === operation || key === cleanMode || key === runMode;
   const rows = () =>
     p.type.controls.filter(
       (r) => clusters()[r.cluster]?.properties?.[r.property],
@@ -149,6 +156,9 @@ export function EndpointControls(p) {
   }
   return (
     <div class="endpoint-controls">
+      <Show when={Object.keys(clusters()).some(vacuumCluster)}>
+        <VacuumControls clusters={clusters()} commands={p.commands} ep={p.ep} />
+      </Show>
       <For each={rows()}>
         {(r) => (
           <>
@@ -177,7 +187,7 @@ export function EndpointControls(p) {
           </>
         )}
       </For>
-      <For each={Object.keys(clusters())}>
+      <For each={Object.keys(clusters()).filter((key) => !vacuumCluster(key))}>
         {(c) => {
           const cluster = () => clusters()[c];
           return (

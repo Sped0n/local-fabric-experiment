@@ -1,0 +1,7 @@
+# The SDK's managed-package mapping names libespressif__esp_matter.a. This demo
+# links the same SDK under its registry namespace, sped0n__esp_matter.
+[mapping:demo_matter_bss]
+archive: libsped0n__esp_matter.a
+entries:
+    if SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY = y:
+        * (extram_bss)

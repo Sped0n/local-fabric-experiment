@@ -150,20 +150,6 @@ function WhenFields(p) {
           Choose a property test instead of “changes” to combine inputs.
         </small>
       </Show>
-      <Show when={p.visual && inputs().length > 1}>
-        <small>
-          {inputs().some((v) => v.at !== undefined)
-            ? "Run at the selected minute if the other When tests are already true."
-            : "Run when all When tests become true together."}{" "}
-          If conditions are checked only then.
-        </small>
-      </Show>
-      <Show when={!p.visual && compound()}>
-        <small>
-          Lua runs when any watched value changes. Read values by name, e.g.
-          event.current.{inputs().find((v) => v.name)?.name}.
-        </small>
-      </Show>
     </fieldset>
   );
 }

@@ -8,6 +8,8 @@
 #include "private/json.h"
 #include "private/utf8.h"
 #include "nvs_flash.h"
+#include <app-common/zap-generated/cluster-objects.h>
+#include <app/data-model/List.h>
 #include <cassert>
 #include <cstdlib>
 #include <cstring>
@@ -19,6 +21,53 @@ namespace {
 constexpr uint64_t node = 41;
 constexpr uint16_t endpoint = 1;
 constexpr uint32_t pressure = 0x0403;
+
+void test_rvc_mode_tags()
+{
+    namespace Rvc = chip::app::Clusters::RvcRunMode;
+    Rvc::Structs::ModeTagStruct::Type tags[4]{};
+    tags[0].value = static_cast<uint16_t>(Rvc::ModeTag::kCleaning); // Same value as RvcCleanMode::kVacuum.
+    tags[1].value = static_cast<uint16_t>(Rvc::ModeTag::kQuiet);
+    tags[2].value = 0x1234;
+    tags[3].value = 0x4001;
+    tags[3].mfgCode.SetValue(static_cast<chip::VendorId>(0xfff1));
+    Rvc::Structs::ModeOptionStruct::Type options[] = {
+        {.label = chip::CharSpan::fromCharString("Vendor preset"), .mode = 73, .modeTags = {tags, 4}},
+        {.label = chip::CharSpan::fromCharString("Cleaning"), .mode = 74, .modeTags = {}},
+    };
+    uint8_t bytes[160];
+    chip::TLV::TLVWriter writer;
+    writer.Init(bytes);
+    assert(chip::app::DataModel::Encode(writer, chip::TLV::AnonymousTag(), chip::app::DataModel::List(options)) ==
+           CHIP_NO_ERROR);
+    assert(writer.Finalize() == CHIP_NO_ERROR);
+    for (auto id : {0x54, 0x55}) {
+        const auto *adapter = data_model::find_cluster(id);
+        data_model::cluster_state state{};
+        chip::TLV::TLVReader reader;
+        reader.Init(bytes, writer.GetLengthWritten());
+        assert(adapter && reader.Next() == CHIP_NO_ERROR);
+        assert(adapter->decode_attribute(0, reader, &state) == CHIP_NO_ERROR);
+        cJSON *properties = cJSON_CreateObject(), *actions = cJSON_CreateObject();
+        assert(properties && actions);
+        ESP_ERROR_CHECK(adapter->encode_json(&state, properties, actions));
+        const auto *choices = cJSON_GetObjectItem(cJSON_GetObjectItem(properties, "mode"), "enum");
+        const auto *arguments = cJSON_GetObjectItem(cJSON_GetObjectItem(actions, "set_mode"), "arguments");
+        assert(cJSON_Compare(choices, cJSON_GetObjectItem(cJSON_GetObjectItem(arguments, "mode"), "enum"), true));
+        const auto *choice = cJSON_GetArrayItem(choices, 0);
+        assert(cJSON_GetObjectItem(choice, "value")->valueint == 73);
+        assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(choice, "label")), "Vendor preset"));
+        const auto *reported = cJSON_GetObjectItem(choice, "tags");
+        const char *expected[] = {id == 0x54 ? "cleaning" : "vacuum", "quiet", "0x1234", "0xfff1:0x4001"};
+        assert(cJSON_GetArraySize(reported) == 4);
+        for (int i = 0; i < 4; ++i) assert(!strcmp(cJSON_GetStringValue(cJSON_GetArrayItem(reported, i)), expected[i]));
+        reported = cJSON_GetObjectItem(cJSON_GetArrayItem(choices, 1), "tags");
+        assert(cJSON_IsArray(reported) && !cJSON_GetArraySize(reported));
+        cJSON_Delete(actions);
+        cJSON_Delete(properties);
+    }
+    ESP_LOGI("contract", "PASS: RVC mode tags");
+}
 
 void emit(fabric_manager *manager, uint32_t cluster, uint32_t attribute, bool list, int16_t value,
           uint16_t endpoint_id = endpoint)
@@ -145,6 +194,7 @@ void test_inflight_edit(fabric_manager *manager, fabric_automation_t automation,
 extern "C" void app_main()
 {
     demo_init_json_memory();
+    test_rvc_mode_tags();
     char label[4];
     assert(!fabric_utf8_copy(label, sizeof(label), "光") && !strcmp(label, "光"));
     assert(fabric_utf8_copy(label, sizeof(label), "a光") && !strcmp(label, "a"));

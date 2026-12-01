@@ -36,12 +36,6 @@ function Feed(p) {
     );
   return (
     <>
-      <div class="flex items-end gap-3">
-        <small>
-          Up to {snapshot()?.capacity ?? "…"} finished runs · RAM only, since
-          restart
-        </small>
-      </div>
       <Show when={error()}>
         <p role="status">{error()}</p>
       </Show>
@@ -49,7 +43,7 @@ function Feed(p) {
         <For
           each={rows()}
           fallback={
-            <li>{snapshot() ? "No runs in this view." : "Loading traces…"}</li>
+            <li>{snapshot() ? "No runs." : "Loading traces…"}</li>
           }
         >
           {(r) => (
@@ -79,14 +73,7 @@ export function Traces(p) {
         ← {p.ruleId ? p.title || "Automation" : "Automations"}
       </a>
       <div class="view-header">
-        <div>
-          <h1>Run history</h1>
-          <p>
-            {p.ruleId
-              ? "Finished runs for " + (p.title || "this rule")
-              : "Finished runs across all automations"}
-          </p>
-        </div>
+        <h1>Run history</h1>
       </div>
       <Show when={p.visible}>
         <Feed ruleId={p.ruleId} />

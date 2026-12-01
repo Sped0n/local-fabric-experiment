@@ -41,8 +41,33 @@ const cJSON *find_mode(const cJSON *modes, uint8_t id)
     return nullptr;
 }
 
-template <typename Modes>
-CHIP_ERROR decode_supported_modes(chip::TLV::TLVReader &reader, cluster_state *storage)
+constexpr const char *kRunTags[] = {"idle", "cleaning", "mapping"};
+constexpr const char *kCleanTags[] = {"deep_clean", "vacuum", "mop", "vacuum_then_mop"};
+
+// Mode Base defines common tags from zero; each derived cluster has its own range from 0x4000.
+template <size_t N>
+cJSON *encode_tag(const chip::app::Clusters::RvcRunMode::Structs::ModeTagStruct::Type &tag,
+                  const char *const (&cluster_tags)[N])
+{
+    static constexpr const char *kCommonTags[] = {"auto",     "quick", "quiet", "low_noise", "low_energy",
+                                                  "vacation", "min",   "max",   "night",     "day"};
+    char id[sizeof("0xffff:0xffff")];
+    if (tag.mfgCode.HasValue()) {
+        snprintf(id, sizeof(id), "0x%04x:0x%04x", static_cast<unsigned>(tag.mfgCode.Value()),
+                 static_cast<unsigned>(tag.value));
+    } else {
+        if (tag.value < sizeof(kCommonTags) / sizeof(kCommonTags[0]))
+            return cJSON_CreateStringReference(kCommonTags[tag.value]);
+        if (tag.value >= 0x4000 && tag.value < 0x4000 + N)
+            return cJSON_CreateStringReference(cluster_tags[tag.value - 0x4000]);
+        snprintf(id, sizeof(id), "0x%04x", static_cast<unsigned>(tag.value));
+    }
+    return cJSON_CreateString(id);
+}
+
+template <typename Modes, size_t N>
+CHIP_ERROR decode_supported_modes(chip::TLV::TLVReader &reader, cluster_state *storage,
+                                  const char *const (&cluster_tags)[N])
 {
     Modes values;
     ReturnErrorOnFailure(chip::app::DataModel::Decode(reader, values));
@@ -59,17 +84,26 @@ CHIP_ERROR decode_supported_modes(chip::TLV::TLVReader &reader, cluster_state *s
         label[option.label.size()] = '\0';
         if (!option.label.size())
             snprintf(label, sizeof(label), "Mode %u", option.mode);
-        const cJSON *previous = find_mode(modes.get(), option.mode);
-        if (previous) {
-            const cJSON *previous_label = cJSON_GetObjectItemCaseSensitive(previous, "label");
-            VerifyOrReturnError(!strcmp(previous_label->valuestring, label), CHIP_ERROR_INVALID_TLV_ELEMENT);
-            continue;
-        }
         json_owner choice(cJSON_CreateObject(), cJSON_Delete);
         VerifyOrReturnError(choice && cJSON_AddNumberToObject(choice.get(), "value", option.mode) &&
-                                cJSON_AddStringToObject(choice.get(), "label", label) &&
-                                cJSON_AddItemToArray(modes.get(), choice.get()),
+                                cJSON_AddStringToObject(choice.get(), "label", label),
                             CHIP_ERROR_NO_MEMORY);
+        cJSON *tags = cJSON_AddArrayToObject(choice.get(), "tags");
+        VerifyOrReturnError(tags, CHIP_ERROR_NO_MEMORY);
+        auto tag = option.modeTags.begin();
+        size_t tag_count = 0;
+        while (tag.Next()) {
+            VerifyOrReturnError(++tag_count <= 8, CHIP_ERROR_INVALID_TLV_ELEMENT); // Mode Base limit per option.
+            json_owner name(encode_tag(tag.GetValue(), cluster_tags), cJSON_Delete);
+            VerifyOrReturnError(name && cJSON_AddItemToArray(tags, name.get()), CHIP_ERROR_NO_MEMORY);
+            name.release();
+        }
+        ReturnErrorOnFailure(tag.GetStatus());
+        if (const cJSON *previous = find_mode(modes.get(), option.mode)) {
+            VerifyOrReturnError(cJSON_Compare(previous, choice.get(), true), CHIP_ERROR_INVALID_TLV_ELEMENT);
+            continue;
+        }
+        VerifyOrReturnError(cJSON_AddItemToArray(modes.get(), choice.get()), CHIP_ERROR_NO_MEMORY);
         choice.release();
     }
     ReturnErrorOnFailure(iterator.GetStatus());
@@ -84,10 +118,10 @@ CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader,
     if (attribute_id == kSupportedModesAttributeId) {
         if constexpr (ClusterId == kRunModeClusterId) {
             using Modes = chip::app::Clusters::RvcRunMode::Attributes::SupportedModes::TypeInfo::DecodableType;
-            return decode_supported_modes<Modes>(reader, storage);
+            return decode_supported_modes<Modes>(reader, storage, kRunTags);
         } else {
             using Modes = chip::app::Clusters::RvcCleanMode::Attributes::SupportedModes::TypeInfo::DecodableType;
-            return decode_supported_modes<Modes>(reader, storage);
+            return decode_supported_modes<Modes>(reader, storage, kCleanTags);
         }
     }
     if (attribute_id != kCurrentModeAttributeId)

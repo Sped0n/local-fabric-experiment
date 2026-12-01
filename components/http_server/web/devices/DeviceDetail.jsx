@@ -31,7 +31,7 @@ export function DeviceDetail(p) {
         </Show>
       </header>
       <div class="detail-columns">
-        <section class="control-pane">
+        <section class="control-pane" aria-busy={commands.sending()}>
           <h2>Controls & readings</h2>
           <For
             each={Object.keys(endpoints())}
@@ -53,7 +53,9 @@ export function DeviceDetail(p) {
               </section>
             )}
           </For>
-          <output>{commands.feedback()}</output>
+          <Show when={commands.error()}>
+            <output role="alert">{commands.error()}</output>
+          </Show>
         </section>
         <DeviceActivity deviceId={d.device_id} />
       </div>

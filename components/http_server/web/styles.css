@@ -340,9 +340,6 @@
   .page-header {
     border-bottom: 1px solid var(--line);
   }
-  .page-header p {
-    margin: 0.2rem 0 0;
-  }
   .section-heading {
     display: flex;
     justify-content: space-between;
@@ -504,6 +501,22 @@
   .rule-list-name {
     display: flex;
     flex-direction: column;
+  }
+  .tile-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 0.55rem;
+  }
+  .tile-status {
+    white-space: nowrap;
+    font-weight: 600;
+  }
+  .tile-status[data-online="true"] {
+    color: #88c7a5;
+  }
+  .tile-status[data-online="false"] {
+    color: #e9aa85;
   }
   .tile-name small,
   .rule-list-name small {
@@ -702,6 +715,7 @@
   }
   .device-detail .history {
     max-height: 14rem;
+    padding-inline-end: 0.75rem;
     overflow: auto;
     scrollbar-width: thin;
   }
@@ -826,14 +840,6 @@
     font-size: 0.95rem;
     padding: 0;
   }
-  .editor form > fieldset > legend small {
-    display: block;
-    font-size: 0.72rem;
-    line-height: 1;
-    margin-top: -0.25rem;
-    font-weight: 400;
-  }
-
   .editor form > fieldset > small {
     display: block;
     line-height: 1.5;
