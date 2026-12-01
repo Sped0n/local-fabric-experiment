@@ -157,28 +157,45 @@ try {
     );
     const times = await until(async () => {
       const history = await read("activity");
-      const since = history.find(
-        (x) => x.device === door.device && x.property === "state" && x.current,
-      )?.uptime_ms;
-      const lights = history.filter(
+      const trigger = history.findIndex(
         (x) =>
-          x.device === lamp.device &&
-          x.endpoint === lamp.endpoint &&
-          x.property === "on" &&
-          x.uptime_ms >= since,
+          x.device === door.device &&
+          x.endpoint === door.endpoint &&
+          x.cluster === door.cluster &&
+          x.property === door.property &&
+          x.current,
       );
-      const on = lights.find((x) => x.current),
-        off = lights.find((x) => !x.current);
-      return on && off && off.uptime_ms > on.uptime_ms
-        ? {
-            doorMs: since,
-            on: on.uptime_ms - since,
-            off: off.uptime_ms - since,
-            lastStart: Math.max(...rr.map((r) => r.uptime_ms)) - since,
-            finish:
-              Math.max(...rr.map((r) => r.uptime_ms + r.elapsed_ms)) - since,
-          }
-        : false;
+      if (trigger < 0) return false;
+      // Newest first: identify this pulse by report order, not by a wall-clock comparison.
+      const lights = history
+        .slice(0, trigger)
+        .filter(
+          (x) =>
+            x.device === lamp.device &&
+            x.endpoint === lamp.endpoint &&
+            x.cluster === lamp.cluster &&
+            x.property === lamp.property,
+        );
+      if (lights[0]?.current !== false || lights[1]?.current !== true)
+        return false;
+      const ms = (row) => {
+        assert(row.time > 0, "fixture clock not synchronized");
+        return Math.round(row.time * 1000);
+      };
+      const doorMs = ms(history[trigger]),
+        on = ms(lights[1]),
+        off = ms(lights[0]);
+      assert(
+        doorMs <= on && on <= off && rr.every((r) => ms(r) >= doorMs),
+        "board clock moved backwards during the round",
+      );
+      return {
+        doorMs,
+        on: on - doorMs,
+        off: off - doorMs,
+        lastStart: Math.max(...rr.map(ms)) - doorMs,
+        finish: Math.max(...rr.map((r) => ms(r) + r.elapsed_ms)) - doorMs,
+      };
     }, "reported pulse");
     samples.push(times);
     await setDoor(false);

@@ -1,22 +1,83 @@
-import { createSignal, Show } from "solid-js";
 import { render } from "@solidjs/web";
+import { Show, createMemo, createSignal } from "solid-js";
 import {
-  token,
-  setToken,
-  link,
-  notice,
-  setNotice,
-  rules,
   attempt,
+  clearToken,
   connect,
+  link,
+  login,
+  mcp,
+  notice,
+  rules,
+  setNotice,
+  status,
+  token,
 } from "./connection.js";
-import { RuleEditor } from "./rules/RuleEditor.jsx";
+import { DevicePanel } from "./devices/DevicePanel.jsx";
 import { DeviceActivity } from "./DeviceActivity.jsx";
-import { DevicePanel } from "./DevicePanel.jsx";
+import { RuleEditor } from "./rules/RuleEditor.jsx";
+import { StatusPage } from "./StatusPage.jsx";
+import { Shell } from "./Shell.jsx";
 import "./styles.css";
 
-function App() {
-  const [replacement, setReplacement] = createSignal("");
+function Login(p) {
+  return (
+    <main class="login">
+      <section class="page">
+        <div class="page-header">
+          <h1>Local Fabric</h1>
+          <p>
+            Connect with the access token from <code>fabric token</code> on the
+            board’s UART.
+          </p>
+        </div>
+        <div class="page-body">
+          <output aria-live="polite">{notice()}</output>
+          <Show when={p.replacement}>
+            <label>
+              New access token · copy before reconnecting
+              <input
+                readonly
+                value={p.replacement}
+                onFocus={(e) => e.currentTarget.select()}
+              />
+            </label>
+            <button onClick={p.dismiss}>Dismiss</button>
+          </Show>
+          <form
+            class="login-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setNotice("");
+              p.dismiss();
+              const form = e.currentTarget;
+              login(
+                form.secret.value.trim().replace(/^Bearer /, ""),
+                form.remember.checked,
+              );
+            }}
+          >
+            <label>
+              Board access token
+              <input
+                name="secret"
+                type="password"
+                required
+                autocomplete="off"
+              />
+            </label>
+            <label class="check">
+              <input name="remember" type="checkbox" autocomplete="off" />{" "}
+              Remember this browser
+            </label>
+            <button class="primary">Connect</button>
+          </form>
+        </div>
+      </section>
+    </main>
+  );
+}
+function SettingsPage(p) {
   const [rotating, setRotating] = createSignal(false);
   async function rotate() {
     if (
@@ -27,105 +88,130 @@ function App() {
     )
       return;
     setRotating(true);
+    const secret = token();
     try {
-      const r = await fetch("/settings/token/rotate", {
+      const res = await fetch("/settings/token/rotate", {
         method: "POST",
         cache: "no-store",
-        headers: { Authorization: "Bearer " + token() },
+        headers: { Authorization: "Bearer " + secret },
       });
-      if (!r.ok) throw Error(r.status + " " + (await r.text()));
-      setReplacement(await r.text());
-      setToken("");
+      if (!res.ok) throw Error(res.status + " " + (await res.text()));
+      p.onReplace(await res.text());
+      clearToken(secret);
       setNotice("Token replaced. Copy the new token, then reconnect.");
     } finally {
       setRotating(false);
     }
   }
-  connect();
+  return (
+    <section>
+      <h2>Access token</h2>
+      <p>Rotating the token replaces it for every client of this board.</p>
+      <button
+        disabled={link() !== "Live" || rotating()}
+        onClick={() => attempt(rotate)}
+      >
+        Rotate access token
+      </button>
+    </section>
+  );
+}
+function Commissioning() {
+  const [message, setMessage] = createSignal("");
+  async function submit(action, args) {
+    try {
+      await mcp.call(action, args);
+      setMessage(
+        action === "commission.start"
+          ? "Pairing requested."
+          : "Cancellation requested.",
+      );
+    } catch (e) {
+      setMessage(e.message);
+    }
+  }
+  return (
+    <section>
+      <a class="back-link" href="#devices">
+        ← Devices
+      </a>
+      <h1>Pair a device</h1>
+      <p>Enter the Matter onboarding code to add a device to this fabric.</p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const code = e.currentTarget.elements.code.value.trim();
+          submit("commission.start", { code });
+        }}
+      >
+        <label>
+          Onboarding code
+          <input name="code" placeholder="MT:… or manual code" required />
+        </label>
+        <button class="primary" disabled={status()?.membership === "pending"}>
+          Commission
+        </button>
+        <button type="button" onClick={() => submit("commission.cancel", {})}>
+          Cancel
+        </button>
+      </form>
+      <output>{message()}</output>
+      <p>Board membership: {status()?.membership ?? "—"}</p>
+      <a href="#devices">View devices</a>
+    </section>
+  );
+}
+function Pages(p) {
+  // Keep an opened editor mounted: visiting Activity must not discard an unsaved rule.
+  const openedEditor = createMemo((open) => open || p.page === "automation");
   return (
     <>
-      <header class="sticky top-0 z-10 flex min-h-13 items-center gap-2 sm:gap-3">
-        <h1>Local Fabric</h1>
-        <span class="board">ESP32-S31</span>
-        <span class="connection">{token() ? link() : "Locked"}</span>
-        <Show when={token()}>
-          <nav class="ml-auto flex gap-3" aria-label="Control panels">
-            <a href="#devices">Devices</a>
-            <a href="#activity">Activity</a>
-            <Show when={rules()}>
-              <a href="#rules">Rules</a>
-            </Show>
-          </nav>
-        </Show>
-      </header>
-      <output aria-live="polite">{notice()}</output>
-      <Show when={replacement()}>
-        <section>
-          <h2>New access token</h2>
-          <p>
-            Copy this before dismissing. If you lose it, run{" "}
-            <code>fabric token</code> on the board’s UART.
-          </p>
-          <input
-            aria-label="New access token"
-            readonly
-            value={replacement()}
-            onFocus={(e) => e.currentTarget.select()}
-          />
-          <button onClick={() => setReplacement("")}>Dismiss</button>
-        </section>
+      <Show when={p.page === "status"}>
+        <StatusPage />
       </Show>
-      <Show
-        when={token()}
-        fallback={
-          <section>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                setNotice("");
-                setReplacement("");
-                setToken(
-                  e.currentTarget.secret.value.trim().replace(/^Bearer /, ""),
-                );
-              }}
-            >
-              <label>
-                Board access token (UART: fabric token)
-                <input
-                  type="password"
-                  name="secret"
-                  required
-                  autocomplete="off"
-                />
-              </label>
-              <button>Connect</button>
-            </form>
-          </section>
-        }
-      >
-        <Show when={link() === "Live"}>
-          <details>
-            <summary>Settings</summary>
-            <p>
-              Rotate the shared access token for this board. You will need to
-              update every client.
-            </p>
-            <button
-              type="button"
-              disabled={rotating()}
-              onClick={() => attempt(rotate)}
-            >
-              Rotate access token
-            </button>
-          </details>
-        </Show>
-        <DevicePanel />
+      <Show when={p.page === "settings"}>
+        <SettingsPage onReplace={p.onReplace} />
+      </Show>
+      <Show when={p.page === "devices" && p.detail === "pair"}>
+        <Commissioning />
+      </Show>
+      <div hidden={p.page !== "devices" || p.detail === "pair"}>
+        <DevicePanel
+          detail={p.page === "devices" && p.detail !== "pair" ? p.detail : null}
+        />
+      </div>
+      <Show when={p.page === "activity"}>
         <DeviceActivity />
-        <Show when={rules()}>
-          <RuleEditor />
-        </Show>
+      </Show>
+      <Show when={openedEditor() && rules()}>
+        <div hidden={p.page !== "automation"}>
+          <RuleEditor route={p.ruleRoute} visible={p.page === "automation"} />
+        </div>
       </Show>
     </>
+  );
+}
+function App() {
+  const [replacement, setReplacement] = createSignal("");
+  connect();
+  return (
+    <Show
+      when={token()}
+      fallback={
+        <Login replacement={replacement()} dismiss={() => setReplacement("")} />
+      }
+    >
+      <Shell>
+        {(page, detail, ruleRoute) => (
+          <Pages
+            page={page()}
+            detail={detail()}
+            ruleRoute={ruleRoute()}
+            onReplace={setReplacement}
+          />
+        )}
+      </Shell>
+    </Show>
   );
 }
 render(App, document.getElementById("app"));

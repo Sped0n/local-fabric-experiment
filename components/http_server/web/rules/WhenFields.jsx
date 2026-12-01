@@ -1,5 +1,6 @@
 import { For, Show } from "solid-js";
 import {
+  describeTest,
   Selector,
   TestPredicate,
   makeTest,
@@ -42,7 +43,7 @@ function WhenFields(p) {
   const hasChanges = () => inputs().some((v) => v.op === "changes");
   return (
     <fieldset class="when">
-      <legend>When</legend>
+      <legend>{p.visual ? "When" : "Watch"}</legend>
       <For keyed={false} each={inputs()}>
         {(entry, i) => {
           const change = (v) =>
@@ -59,79 +60,91 @@ function WhenFields(p) {
                 !inputs().some((v, j) => j !== i && pathKey(v) === pathKey(o)),
             ),
           ];
+          const initiallyOpen =
+            !pathKey(entry()) && (i > 0 || !!p.initialDevice);
           return (
-            <fieldset>
-              <Selector
-                required
-                label={
-                  i === 0
-                    ? "When input"
-                    : p.visual
-                      ? "And input"
-                      : "Watched input"
-                }
-                value={pathKey(entry())}
-                options={options()}
-                change={(key) => {
-                  if (key === "clock:minute") {
-                    change({
-                      clock: "minute",
-                      ...(p.visual ? { at: 1080 } : {}),
-                    });
-                    return;
+            <details class="rule-row" name="rule-step" open={initiallyOpen}>
+              <summary>
+                {describeTest(entry(), p.options, inputs().length === 1) ||
+                  "Choose a trigger"}
+              </summary>
+              <fieldset>
+                <Selector
+                  required
+                  initialDevice={i === 0 && p.initialDevice}
+                  label={
+                    i === 0
+                      ? "When input"
+                      : p.visual
+                        ? "And input"
+                        : "Watched input"
                   }
-                  const property = p.options.find((v) => pathKey(v) === key);
-                  change(p.visual ? makeTest(property) : p.select(key));
-                }}
-              />
-              <Show when={p.visual && entry().clock}>
-                <ClockFields input={entry()} change={change} />
-              </Show>
-              <Show when={p.visual && entry().device}>
-                <TestPredicate
-                  options={p.options}
-                  test={entry()}
-                  trigger={inputs().length === 1}
-                  change={change}
-                />
-              </Show>
-              <Show when={!p.visual && compound() && pathKey(entry())}>
-                <label>
-                  Lua input name
-                  <input
-                    required
-                    pattern="[A-Za-z_][A-Za-z0-9_]*"
-                    maxLength={23}
-                    value={entry().name}
-                    onInput={(e) =>
-                      update(i, { ...entry(), name: e.currentTarget.value })
+                  value={pathKey(entry())}
+                  options={options()}
+                  change={(key) => {
+                    if (key === "clock:minute") {
+                      change({
+                        clock: "minute",
+                        ...(p.visual ? { at: 1080 } : {}),
+                      });
+                      return;
                     }
+                    const property = p.options.find((v) => pathKey(v) === key);
+                    change(p.visual ? makeTest(property) : p.select(key));
+                  }}
+                />
+                <Show when={p.visual && entry().clock}>
+                  <ClockFields input={entry()} change={change} />
+                </Show>
+                <Show when={p.visual && entry().device}>
+                  <TestPredicate
+                    options={p.options}
+                    test={entry()}
+                    trigger={inputs().length === 1}
+                    change={change}
                   />
-                </label>
-              </Show>
-              <Show when={inputs().length > 1 || pathKey(entry())}>
-                <button
-                  type="button"
-                  onClick={() => commit(inputs().filter((_, j) => j !== i))}
-                >
-                  Remove input
-                </button>
-              </Show>
-            </fieldset>
+                </Show>
+                <Show when={!p.visual && compound() && pathKey(entry())}>
+                  <label>
+                    Lua input name
+                    <input
+                      required
+                      pattern="[A-Za-z_][A-Za-z0-9_]*"
+                      maxLength={23}
+                      value={entry().name}
+                      onInput={(e) =>
+                        update(i, { ...entry(), name: e.currentTarget.value })
+                      }
+                    />
+                  </label>
+                </Show>
+                <Show when={inputs().length > 1 || pathKey(entry())}>
+                  <button
+                    type="button"
+                    onClick={() => commit(inputs().filter((_, j) => j !== i))}
+                  >
+                    Remove input
+                  </button>
+                </Show>
+              </fieldset>
+            </details>
           );
         }}
       </For>
-      <button
-        type="button"
-        disabled={
-          inputs().length >= 4 ||
-          hasChanges() ||
-          inputs().some((v) => !pathKey(v))
-        }
-        onClick={() => commit([...inputs(), {}])}
-      >
-        Add input
-      </button>
+      <Show when={pathKey(inputs().at(-1))}>
+        <button
+          class="add-row"
+          type="button"
+          disabled={
+            inputs().length >= 4 ||
+            hasChanges() ||
+            inputs().some((v) => !pathKey(v))
+          }
+          onClick={() => commit([...inputs(), {}])}
+        >
+          Add input
+        </button>
+      </Show>
       <Show when={hasChanges()}>
         <small>
           Choose a property test instead of “changes” to combine inputs.

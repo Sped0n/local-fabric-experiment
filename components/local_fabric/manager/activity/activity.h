@@ -2,13 +2,11 @@
 #include "cJSON.h"
 #include "fabric_manager.h"
 #include "sdkconfig.h"
-#include <time.h>
 
 #define DEVICE_ACTIVITY_CAPACITY CONFIG_FABRIC_DEVICE_ACTIVITY_CAPACITY
 // Schema strings have static adapter lifetime. Device-reported values are owned.
 typedef struct {
-    int64_t uptime_ms;
-    time_t wall;
+    int64_t wall_ms;
     const char *cluster, *property, *unit;
     uint32_t device;
     uint16_t endpoint;

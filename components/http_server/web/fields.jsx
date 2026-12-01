@@ -1,3 +1,4 @@
+import { capabilityName } from "./devices/capabilities.js";
 import { For, Show } from "solid-js";
 
 const entries = (o) => Object.entries(o || {});
@@ -21,7 +22,7 @@ function Fields(p) {
         const a = () => p.schema[k];
         return (
           <label>
-            {k}
+            {k === "on" ? "Power" : capabilityName("", k)}
             <Show
               when={a().enum || a().type === "boolean"}
               fallback={
@@ -50,7 +51,11 @@ function Fields(p) {
                 <For each={a().enum || [true, false]}>
                   {(v) => (
                     <option value={String(v?.value ?? v)}>
-                      {String(v?.label ?? v)}
+                      {k === "on" && typeof v === "boolean"
+                        ? v
+                          ? "On"
+                          : "Off"
+                        : String(v?.label ?? v)}
                     </option>
                   )}
                 </For>

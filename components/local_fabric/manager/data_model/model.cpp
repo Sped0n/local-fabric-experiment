@@ -328,9 +328,9 @@ esp_err_t data_model::model::replace_node(fabric_manager_handle_t manager, const
     return ESP_OK;
 }
 
-esp_err_t data_model::model::apply(fabric_manager_handle_t manager, const data_model::report &report, unsigned *views)
+data_model::changes data_model::model::apply(fabric_manager_handle_t manager, const data_model::report &report)
 {
-    *views = 0;
+    changes changed = {};
     for (size_t i = 0; i < report.cluster_count; ++i) {
         const auto &incoming = report.clusters[i];
         if (!incoming.touched)
@@ -347,8 +347,12 @@ esp_err_t data_model::model::apply(fabric_manager_handle_t manager, const data_m
              cJSON_Compare(before.metadata.get(), after.metadata.get(), true)))
             continue;
         const auto &ep = manager->set.endpoints[cluster->endpoint_index];
-        *views |= json::record_public_changes(&manager->activity, manager->set.devices[ep.device_index].id,
-                                              ep.endpoint_id, *adapter, before, after);
+        auto id = manager->set.devices[ep.device_index].id;
+        unsigned views = json::record_public_changes(&manager->activity, id, ep.endpoint_id, *adapter, before, after);
+        if (views) {
+            changed.views |= views;
+            changed.devices |= device_hint(id);
+        }
         before = after; // Commit raw state even if the public value is unchanged or comparison failed.
     }
     for (size_t index = 0; index < report.endpoint_count; ++index) {
@@ -369,12 +373,13 @@ esp_err_t data_model::model::apply(fabric_manager_handle_t manager, const data_m
             }
             if (strcmp(endpoint.name, name)) {
                 snprintf(endpoint.name, sizeof(endpoint.name), "%s", name);
-                *views |= FABRIC_DEVICE_STATE;
+                changed.views |= FABRIC_DEVICE_STATE;
+                changed.devices |= device_hint(manager->set.devices[endpoint.device_index].id);
             }
             break;
         }
     }
-    return ESP_OK;
+    return changed;
 }
 
 esp_err_t data_model::model::retain_nodes(fabric_manager_handle_t manager, const uint64_t *node_ids, size_t node_count,

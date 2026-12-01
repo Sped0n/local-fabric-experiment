@@ -20,7 +20,8 @@ constexpr uint64_t node = 41;
 constexpr uint16_t endpoint = 1;
 constexpr uint32_t pressure = 0x0403;
 
-void emit(fabric_manager *manager, uint32_t cluster, uint32_t attribute, bool list, int16_t value)
+void emit(fabric_manager *manager, uint32_t cluster, uint32_t attribute, bool list, int16_t value,
+          uint16_t endpoint_id = endpoint)
 {
     uint8_t bytes[32];
     chip::TLV::TLVWriter writer;
@@ -44,7 +45,7 @@ void emit(fabric_manager *manager, uint32_t cluster, uint32_t attribute, bool li
     chip::TLV::TLVReader reader;
     reader.Init(bytes, writer.GetLengthWritten());
     assert(reader.Next() == CHIP_NO_ERROR);
-    core_attribute_report report = {{{node, endpoint}, cluster, attribute}, &reader, CHIP_NO_ERROR};
+    core_attribute_report report = {{{node, endpoint_id}, cluster, attribute}, &reader, CHIP_NO_ERROR};
     data_model::attribute_reported(nullptr, &report, manager);
 }
 void update(fabric_manager *manager, int16_t value, bool initial = false, esp_err_t outcome = ESP_OK)
@@ -185,12 +186,13 @@ extern "C" void app_main()
     };
     assert(value() == 1013);
     struct observed_t {
-        unsigned views;
+        unsigned views, calls;
         uint32_t devices;
     } observed = {};
     auto &changes = observed.devices;
     auto signal = [](void *ctx, unsigned views, uint32_t mask) {
         auto *o = static_cast<observed_t *>(ctx);
+        ++o->calls;
         o->views |= views;
         o->devices |= mask;
     };
@@ -270,6 +272,8 @@ extern "C" void app_main()
     sample(0x201, 0x12, 2300);
     sample(0x45, 0, false);
     assert(manager.activity.count == 4 && observed.views == FABRIC_DEVICE_STATE);
+    const timeval no_clock = {};
+    assert(settimeofday(&no_clock, nullptr) == 0);
     for (int i = 0; i < DEVICE_ACTIVITY_CAPACITY + 2; ++i) sample(0x45, 0, i % 2 == 0);
     char *activity_json = nullptr;
     ESP_ERROR_CHECK(fabric_manager_activity_json(&manager, &activity_json));
@@ -284,6 +288,7 @@ extern "C" void app_main()
                cJSON_GetObjectItem(row, "endpoint")->valueint == endpoint);
         assert(!strcmp(cJSON_GetObjectItem(row, "cluster")->valuestring, "boolean_state"));
         assert(!strcmp(cJSON_GetObjectItem(row, "property")->valuestring, "state"));
+        assert(cJSON_GetNumberValue(cJSON_GetObjectItem(row, "time")) == 0);
         assert(cJSON_IsTrue(cJSON_GetObjectItem(row, "current")) ==
                ((DEVICE_ACTIVITY_CAPACITY + 1 - direction) % 2 == 0));
         ++direction;
@@ -376,6 +381,7 @@ extern "C" void app_main()
         const cJSON *run = cJSON_GetArrayItem(cJSON_GetObjectItem(index, "finished"), 0);
         assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(run, "outcome")), outcome));
         assert(strstr(cJSON_GetStringValue(cJSON_GetObjectItem(run, "reason")), why));
+        assert(cJSON_GetNumberValue(cJSON_GetObjectItem(run, "time")) == 0); // Runs before clock sync.
         cJSON_Delete(index);
     };
     expect_terminal("skipped", "pressure_hpa < 1050: observed 1080");
@@ -449,6 +455,12 @@ extern "C" void app_main()
     fabric_automation_clock_synchronized(automation);
     assert(xSemaphoreTake(fired, pdMS_TO_TICKS(250)) == pdFALSE);
     check(1080, true);
+    ESP_ERROR_CHECK(fabric_manager_activity_json(&manager, &activity_json));
+    rows = cJSON_Parse(activity_json);
+    free(activity_json);
+    const double observed_at = cJSON_GetNumberValue(cJSON_GetObjectItem(cJSON_GetArrayItem(rows, 0), "time"));
+    assert(observed_at >= friday.tv_sec && observed_at < friday.tv_sec + 60);
+    cJSON_Delete(rows);
     // Friday 19:59:59 local. Only the next shared minute boundary opens the window.
     auto near_boundary = [](time_t sec) {
         timeval t = {.tv_sec = sec, .tv_usec = 120000};
@@ -544,9 +556,16 @@ extern "C" void app_main()
     cJSON_Delete(index);
     assert(fabric_automation_runs(automation, sleeping + 1, &json) == ESP_ERR_NOT_FOUND);
     assert(fabric_automation_runs(automation, sleeping, &json) == ESP_ERR_NOT_FOUND);
+    near_boundary(friday.tv_sec + 86400); // A wall-clock jump must not stretch an active run.
     ESP_ERROR_CHECK(fabric_automation_save(automation, 2, nullptr, why, sizeof(why)));
     ESP_ERROR_CHECK(fabric_automation_runs(automation, sleeping, &json));
     assert(strstr(json, "cancelled"));
+    cJSON *cancelled = cJSON_Parse(json);
+    const double started_at = cJSON_GetNumberValue(cJSON_GetObjectItem(cancelled, "time"));
+    assert(started_at >= friday.tv_sec + 1019 && started_at < friday.tv_sec + 1100);
+    const double duration = cJSON_GetNumberValue(cJSON_GetObjectItem(cancelled, "elapsed_ms"));
+    assert(duration > 0 && duration < 60000);
+    cJSON_Delete(cancelled);
     free(json);
     ESP_ERROR_CHECK(fabric_automation_runs(automation, 0, &json));
     index = cJSON_Parse(json);
@@ -583,5 +602,36 @@ extern "C" void app_main()
     vSemaphoreDelete(fired);
     ESP_LOGI("contract", "PASS: contact edge runs action without HTTP");
 #endif
+    ESP_ERROR_CHECK(fabric_manager_add_signal(&manager, signal, &observed));
+    // Two logical siblings on one node. The listener sees one committed mask, not each raw attribute.
+    data_model::report_begin(nullptr, node, true, &manager);
+    for (uint16_t ep = 1; ep <= 2; ++ep) {
+        emit(&manager, 0x001d, 1, true, 0, ep);
+        emit(&manager, 0x45, 0, false, 0, ep);
+    }
+    observed = {};
+    data_model::report_end(nullptr, node, ESP_OK, true, &manager);
+    assert(manager.set.device_count == 2 && observed.devices == UINT32_MAX);
+    uint32_t hints[2] = {};
+    for (size_t i = 0; i < manager.set.device_count; ++i) {
+        const auto &device = manager.set.devices[i];
+        assert(device.root_endpoint_id == 1 || device.root_endpoint_id == 2);
+        hints[device.root_endpoint_id - 1] = 1u << (device.id % 32);
+    }
+    assert(hints[0] && hints[1] && hints[0] != hints[1]);
+    observed = {};
+    data_model::report_begin(nullptr, node, false, &manager);
+    emit(&manager, 0x45, 0, false, 1, 1);
+    emit(&manager, 0x45, 0, false, 0, 2); // Reported, but unchanged.
+    assert(observed.calls == 0);
+    data_model::report_end(nullptr, node, ESP_OK, false, &manager);
+    assert(observed.calls == 1 && observed.devices == hints[0]);
+    observed = {};
+    data_model::report_begin(nullptr, node, false, &manager);
+    emit(&manager, 0x45, 0, false, 0, 1);
+    emit(&manager, 0x45, 0, false, 1, 2);
+    data_model::report_end(nullptr, node, ESP_OK, false, &manager);
+    assert(observed.calls == 1 && observed.devices == (hints[0] | hints[1]));
+    fabric_manager_remove_signal(&manager, signal, &observed);
     ESP_LOGI("contract", "PASS: pressure, atomic discard, scalar reads and automation");
 }

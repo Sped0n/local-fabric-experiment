@@ -82,7 +82,7 @@ void on_node_set_changed(fabric_core_handle_t, void *user_ctx)
         if (error == ESP_OK && changed) {
             data_model::device_set previous = manager->set;
             manager->set = filtered;
-            manager_signal_changes(manager, FABRIC_DEVICE_METADATA | FABRIC_DEVICE_STATE);
+            manager_signal_changes(manager, {FABRIC_DEVICE_METADATA | FABRIC_DEVICE_STATE, UINT32_MAX});
             filtered = {};
             data_model::model::free(&previous);
         }
@@ -97,33 +97,28 @@ void on_node_set_changed(fabric_core_handle_t, void *user_ctx)
 void on_node_offline(fabric_core_handle_t, uint64_t node_id, void *user_ctx)
 {
     auto manager = static_cast<fabric_manager_handle_t>(user_ctx);
-    bool changed = false;
-    {
-        data_model::lock_guard lock(manager->state_mutex);
-        for (size_t index = 0; index < manager->set.device_count; ++index) {
-            auto &device = manager->set.devices[index];
-            if (device.node_id == node_id && device.online) {
-                device.online = false;
-                device.baseline_epoch = ++manager->next_epoch;
-                changed = true;
-            }
+    data_model::lock_guard lock(manager->state_mutex);
+    uint32_t devices = 0;
+    for (size_t index = 0; index < manager->set.device_count; ++index) {
+        auto &device = manager->set.devices[index];
+        if (device.node_id == node_id && device.online) {
+            device.online = false;
+            device.baseline_epoch = ++manager->next_epoch;
+            devices |= data_model::device_hint(device.id);
         }
-        if (changed)
-            manager_signal_changes(manager, FABRIC_DEVICE_STATE, node_id);
     }
+    manager_signal_changes(manager, {FABRIC_DEVICE_STATE, devices});
 }
 
 } // namespace
 
-void manager_signal_changes(fabric_manager_handle_t manager, unsigned views, uint64_t node_id)
+void manager_signal_changes(fabric_manager_handle_t manager, data_model::changes changed)
 {
-    uint32_t mask = node_id ? 0 : UINT32_MAX;
-    for (size_t i = 0; node_id && i < manager->set.device_count; i++)
-        if (manager->set.devices[i].node_id == node_id)
-            mask |= 1u << (manager->set.devices[i].id % 32);
+    if (!changed.devices)
+        return;
     for (auto &s : manager->signals)
         if (s.notify)
-            s.notify(s.ctx, views, mask ? mask : UINT32_MAX);
+            s.notify(s.ctx, changed.views, changed.devices);
 }
 
 esp_err_t fabric_manager_create(fabric_core_handle_t core, fabric_manager_handle_t *out_manager)
@@ -380,7 +375,7 @@ esp_err_t fabric_manager_set_device_identity(fabric_manager_handle_t manager, fa
         if (error != ESP_OK)
             *device = previous;
         else
-            manager_signal_changes(manager, FABRIC_DEVICE_METADATA, device->node_id);
+            manager_signal_changes(manager, {FABRIC_DEVICE_METADATA, data_model::device_hint(device_id)});
     }
     return error;
 }

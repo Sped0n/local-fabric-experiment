@@ -406,7 +406,7 @@ esp_err_t commit_snapshot(fabric_manager_handle_t manager, const data_model::rep
             unsigned views = FABRIC_DEVICE_STATE; // Includes properties removed by this replacement.
             if (identities_changed)
                 views |= FABRIC_DEVICE_METADATA;
-            manager_signal_changes(manager, views);
+            manager_signal_changes(manager, {views, UINT32_MAX});
             replacement = {};
             data_model::model::free(&previous);
         } else {
@@ -415,16 +415,6 @@ esp_err_t commit_snapshot(fabric_manager_handle_t manager, const data_model::rep
     }
     data_model::model::free(&replacement);
     return error;
-}
-
-esp_err_t apply_change_report(fabric_manager_handle_t manager, const data_model::report &transaction)
-{
-    unsigned views = 0;
-    data_model::lock_guard lock(manager->state_mutex);
-    esp_err_t err = data_model::model::apply(manager, transaction, &views);
-    if (err == ESP_OK && views)
-        manager_signal_changes(manager, views, transaction.node_id);
-    return err;
 }
 
 } // namespace
@@ -488,14 +478,13 @@ void data_model::report_end(fabric_core_handle_t, uint64_t node_id, esp_err_t er
 
     if (error != ESP_OK || transaction->overflowed || transaction->descriptor_invalid) {
         ESP_LOGW(kTag, "discard report for node 0x%016" PRIx64, transaction->node_id);
-        free_report(transaction);
-        return;
-    }
-
-    error = snapshot_complete ? commit_snapshot(manager, *transaction) : apply_change_report(manager, *transaction);
-    if (error != ESP_OK) {
-        ESP_LOGE(kTag, "failed to %s: %s", snapshot_complete ? "commit snapshot" : "apply report",
-                 esp_err_to_name(error));
+    } else if (snapshot_complete) {
+        error = commit_snapshot(manager, *transaction);
+        if (error != ESP_OK)
+            ESP_LOGE(kTag, "failed to commit snapshot: %s", esp_err_to_name(error));
+    } else {
+        lock_guard lock(manager->state_mutex);
+        manager_signal_changes(manager, model::apply(manager, *transaction));
     }
     free_report(transaction);
 }

@@ -3,14 +3,76 @@ import { createClient } from "./mcp.js";
 
 let mcp;
 
-const [token, setToken] = createSignal(""),
+const tokenKey = "local-fabric.token";
+function savedToken() {
+  try {
+    return (
+      sessionStorage.getItem(tokenKey) || localStorage.getItem(tokenKey) || ""
+    );
+  } catch {
+    return ""; // Browser storage may be disabled.
+  }
+}
+
+const [token, setToken] = createSignal(savedToken()),
   [link, setLink] = createSignal("Disconnected"),
   [notice, setNotice] = createSignal("");
 const [devices, setDevices] = createStore([]),
   [deviceState, setDeviceState] = createStore({}),
+  [status, setStatus] = createSignal(null),
   [deviceActivity, setDeviceActivity] = createSignal(null),
   [rules, setRules] = createSignal(null),
   [localActions, setLocalActions] = createSignal([]);
+
+const resources = {
+  "fabric://status": setStatus,
+  "fabric://devices/metadata": ({ devices }) =>
+    setDevices(
+      reconcile(
+        Object.entries(devices).map(([id, identity]) => ({
+          ...identity,
+          device_id: Number(id),
+        })),
+        "device_id",
+      ),
+    ),
+  "fabric://devices/state": (s) => setDeviceState(reconcile(s.devices)),
+  "fabric://activity": setDeviceActivity,
+  "fabric://automation/actions": setLocalActions,
+  "fabric://automation/rules": setRules,
+};
+
+function login(secret, remember) {
+  if (!secret) return;
+  try {
+    (remember ? localStorage : sessionStorage).setItem(tokenKey, secret);
+  } catch {
+    setNotice(
+      "Browser storage unavailable. The token will not survive a reload.",
+    );
+  }
+  setToken(secret);
+}
+
+function clearToken(secret) {
+  try {
+    for (const storage of [sessionStorage, localStorage]) {
+      // Another tab may already have saved the replacement token.
+      if (storage.getItem(tokenKey) === secret) storage.removeItem(tokenKey);
+    }
+  } catch {
+    // With storage disabled, only the in-memory token needs clearing.
+  }
+  setToken("");
+}
+
+async function refreshStatus() {
+  const previous = status();
+  const client = mcp;
+  const snapshot = await client.read("fabric://status");
+  if (token() && client === mcp && status() === previous) setStatus(snapshot);
+}
+
 async function attempt(fn) {
   try {
     await fn();
@@ -19,24 +81,12 @@ async function attempt(fn) {
   }
 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-async function operation(path, body, kind) {
-  await mcp.call(path, body);
-  setNotice("Accepted; waiting for " + kind);
-  for (let i = 0; i < 120; i++) {
-    await wait(500);
-    const s = await mcp.read("fabric://status");
-    if (s[kind] !== "pending") {
-      setNotice(kind + ": " + s[kind]);
-      return;
-    }
-  }
-  setNotice("Still pending. Check status before retrying.");
-}
 function connect() {
   createEffect(token, (secret) => {
     if (!secret) {
       setDevices(reconcile([]));
       setDeviceState(reconcile({}));
+      setStatus(null);
       setRules(null);
       setDeviceActivity(null);
       setLocalActions([]);
@@ -52,41 +102,21 @@ function connect() {
         try {
           setLink("Connecting");
           for await (const { initial, uris } of client.watch(
-            [
-              "fabric://devices/metadata",
-              "fabric://devices/state",
-              "fabric://activity",
-              "fabric://automation/actions",
-              "fabric://automation/rules",
-            ],
+            Object.keys(resources),
             signal,
           )) {
             if (initial) setLink("Live");
             for (const uri of uris) {
+              if (!Object.hasOwn(resources, uri)) continue;
               const snapshot = await client.read(uri);
               if (signal.aborted) return;
-              if (uri === "fabric://devices/metadata")
-                setDevices(
-                  reconcile(
-                    Object.entries(snapshot.devices).map(([id, identity]) => ({
-                      ...identity,
-                      device_id: Number(id),
-                    })),
-                    "device_id",
-                  ),
-                );
-              if (uri === "fabric://devices/state")
-                setDeviceState(reconcile(snapshot.devices));
-              if (uri === "fabric://activity") setDeviceActivity(snapshot);
-              if (uri === "fabric://automation/actions")
-                setLocalActions(snapshot);
-              if (uri === "fabric://automation/rules") setRules(snapshot);
+              resources[uri](snapshot);
             }
           }
         } catch (e) {
           if (signal.aborted) return;
           if (e.message.startsWith("401 ")) {
-            setToken("");
+            clearToken(secret);
             setNotice("Token rejected. Use the current serial token.");
             return;
           }
@@ -103,7 +133,8 @@ function connect() {
 export {
   mcp,
   token,
-  setToken,
+  login,
+  clearToken,
   link,
   notice,
   setNotice,
@@ -114,6 +145,7 @@ export {
   setRules,
   localActions,
   attempt,
-  operation,
+  status,
+  refreshStatus,
   connect,
 };

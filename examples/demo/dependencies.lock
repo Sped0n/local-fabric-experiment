@@ -70,7 +70,7 @@ dependencies:
       type: idf
     version: 6.2.0
   sped0n/esp_matter:
-    component_hash: 5a096e1fc046388dc3870af49b6f4a3b87dbad1ff9d0e70149c27a9e0efcf590
+    component_hash: 70eede8e73fcf16961b207253407723c52848b34e020df081087908f3a3ee293
     dependencies:
     - name: espressif/cjson
       registry_url: https://components.espressif.com
@@ -107,10 +107,10 @@ dependencies:
     source:
       registry_url: https://components.espressif.com/
       type: service
-    version: 1.7.0-rc0.2
+    version: 1.7.0-rc0.3
 direct_dependencies:
 - espressif/lua
 - sped0n/esp_matter
-manifest_hash: 83a9a012a738ca8f130625ffb56ad8a1b85b03f2652c5264f08c551e4036751b
+manifest_hash: 189d62979ebcf1d99088d7c15ee3bb6f83263a083f86a203fe364198491758b0
 target: esp32s31
 version: 3.0.0

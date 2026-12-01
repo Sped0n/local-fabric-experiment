@@ -187,11 +187,18 @@ namespace topology {
 esp_err_t resolve(const report &value, group *groups, size_t *out_group_count, uint16_t *endpoint_roots);
 } // namespace topology
 
+struct changes {
+    unsigned views;
+    uint32_t devices; // Device IDs modulo 32, or all bits for topology changes.
+};
+
+inline uint32_t device_hint(fabric_manager_device_id_t id) { return UINT32_C(1) << (id % 32); }
+
 namespace model {
 // Caller holds the model lock. Release the independent snapshot with model::free().
 esp_err_t snapshot(const device_set &source, device_set *out);
 esp_err_t replace_node(fabric_manager_handle_t manager, const report &value, device_set *out_set);
-esp_err_t apply(fabric_manager_handle_t manager, const report &value, unsigned *views);
+changes apply(fabric_manager_handle_t manager, const report &value);
 esp_err_t retain_nodes(fabric_manager_handle_t manager, const uint64_t *node_ids, size_t node_count,
                        device_set *out_set);
 void free(device_set *set);
@@ -234,7 +241,7 @@ esp_err_t save(fabric_manager_handle_t manager, const device *devices, size_t de
 } // namespace data_model
 
 // Caller holds state_mutex; signal callbacks must not block.
-void manager_signal_changes(fabric_manager_handle_t manager, unsigned views, uint64_t node_id = 0);
+void manager_signal_changes(fabric_manager_handle_t manager, data_model::changes changed);
 
 struct fabric_manager {
     fabric_core_handle_t core;

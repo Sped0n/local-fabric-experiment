@@ -3,6 +3,7 @@
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "fabric_automation.h"
+#include "private/clock.h"
 #include "private/properties.h"
 #include "private/utf8.h"
 #include "hooks.h"
@@ -456,6 +457,7 @@ static bool dispatch_value(fabric_automation_t a, unsigned slot, rule_t *r, cons
     if (run) {
         invocation_t c = {.service = a, .before = r->previous, .current = next, .rule = r};
         int64_t start = esp_timer_get_time();
+        int64_t wall_ms = a->clock_synced ? fabric_wall_time_ms() : 0;
         bool ok = vm_call(&c, run_body, r->body);
         // Preserve explicit Lua diagnostics on the rule resource; a no-action return is not a trace.
         if (!c.blocked && c.diagnostic[0] && strncmp(r->diagnostic, c.diagnostic, sizeof(r->diagnostic) - 1)) {
@@ -467,8 +469,7 @@ static bool dispatch_value(fabric_automation_t a, unsigned slot, rule_t *r, cons
             ++a->trace->next_id;
             if (!a->trace->next_id)
                 ++a->trace->next_id;
-            automation_trace_start_t trace = {
-                .id = a->trace->next_id, .start_us = start, .wall = a->clock_synced ? time(NULL) : 0};
+            automation_trace_start_t trace = {.start_us = start, .wall_ms = wall_ms, .id = a->trace->next_id};
             describe_trigger(&trace, &c);
             if (!ok || c.blocked) {
                 finish_trace(a, slot, &trace, esp_timer_get_time(), ok ? "skipped" : "failed", c.diagnostic);

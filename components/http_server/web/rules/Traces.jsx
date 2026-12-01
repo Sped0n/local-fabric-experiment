@@ -1,14 +1,10 @@
 import { createEffect, createSignal, For, Show } from "solid-js";
 import { mcp } from "../connection.js";
+import { historyTime } from "../history.js";
 
 const uri = "fabric://automation/runs";
-const stamp = (r) =>
-  r.time
-    ? new Date(r.time * 1000).toLocaleString()
-    : `boot +${Math.floor(r.uptime_ms / 1000)}s`;
 function Feed(p) {
   const [snapshot, setSnapshot] = createSignal(null),
-    [only, setOnly] = createSignal(false),
     [error, setError] = createSignal("");
   createEffect(
     () => mcp,
@@ -35,28 +31,21 @@ function Feed(p) {
     },
   );
   const rows = () =>
-    (snapshot()?.finished ?? []).filter((r) => !only() || r.rule_id === p.ruleId);
+    (snapshot()?.finished ?? []).filter(
+      (r) => !p.ruleId || r.rule_id === p.ruleId,
+    );
   return (
     <>
       <div class="flex items-end gap-3">
-        <label>
-          Show runs
-          <select
-            value={only() ? "rule" : "all"}
-            onChange={(e) => {
-              setOnly(e.currentTarget.value === "rule");
-            }}
-          >
-            <option value="all">All rules</option>
-            <option value="rule">Selected rule</option>
-          </select>
-        </label>
-        <small>Up to {snapshot()?.capacity ?? "…"} finished runs · RAM only, since restart</small>
+        <small>
+          Up to {snapshot()?.capacity ?? "…"} finished runs · RAM only, since
+          restart
+        </small>
       </div>
       <Show when={error()}>
         <p role="status">{error()}</p>
       </Show>
-      <ul class="max-h-64 overflow-auto">
+      <ul class="history">
         <For
           each={rows()}
           fallback={
@@ -65,9 +54,14 @@ function Feed(p) {
         >
           {(r) => (
             <li class="border-b border-divider py-1">
-              <strong>Run #{r.id} · {r.title || `Slot ${r.slot}`} · {r.outcome}</strong> · {r.elapsed_ms} ms · {stamp(r)}
+              <strong>
+                Run #{r.id} · {r.title || "Untitled automation"} · {r.outcome}
+              </strong>{" "}
+              · {r.elapsed_ms} ms · {historyTime(r.time)}
               <div>{r.trigger}</div>
-              <Show when={r.reason}><div>{r.reason}</div></Show>
+              <Show when={r.reason}>
+                <div>{r.reason}</div>
+              </Show>
             </li>
           )}
         </For>
@@ -76,13 +70,27 @@ function Feed(p) {
   );
 }
 export function Traces(p) {
-  const [open, setOpen] = createSignal(false);
   return (
-    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>Automation traces</summary>
-      <Show when={open()}>
+    <section class="traces">
+      <a
+        class="back-link"
+        href={p.ruleId ? "#automation/" + p.ruleId : "#automation"}
+      >
+        ← {p.ruleId ? p.title || "Automation" : "Automations"}
+      </a>
+      <div class="view-header">
+        <div>
+          <h1>Run history</h1>
+          <p>
+            {p.ruleId
+              ? "Finished runs for " + (p.title || "this rule")
+              : "Finished runs across all automations"}
+          </p>
+        </div>
+      </div>
+      <Show when={p.visible}>
         <Feed ruleId={p.ruleId} />
       </Show>
-    </details>
+    </section>
   );
 }

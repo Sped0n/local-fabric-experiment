@@ -1,6 +1,9 @@
 #include "cJSON.h"
 #include "esp_check.h"
+#include "esp_app_desc.h"
+#include "esp_chip_info.h"
 #include "esp_heap_caps.h"
+#include "esp_idf_version.h"
 #include "esp_http_server.h"
 #include "esp_random.h"
 #include "esp_timer.h"
@@ -29,15 +32,28 @@ static const char *state(operation_t op)
 
 char *http_status_json(void)
 {
-    char body[256];
+    char *body = NULL;
     portENTER_CRITICAL(&lock);
     operation_t m = membership, c = control;
     portEXIT_CRITICAL(&lock);
-    snprintf(body, sizeof(body),
-             "{\"uptime_s\":%lld,\"free_internal_bytes\":%u,\"membership\":\"%s\",\"control\":\"%s\"}",
-             (long long)(esp_timer_get_time() / 1000000),
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT), state(m), state(c));
-    return strdup(body);
+    esp_chip_info_t chip;
+    esp_chip_info(&chip);
+    char build_id[13];
+    esp_app_get_elf_sha256(build_id, sizeof(build_id));
+    const uint32_t internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    const uint32_t external = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+    if (asprintf(&body,
+                 "{\"uptime_s\":%lld,\"free_internal_bytes\":%zu,\"total_internal_bytes\":%zu,"
+                 "\"min_free_internal_bytes\":%zu,\"free_psram_bytes\":%zu,\"total_psram_bytes\":%zu,"
+                 "\"target\":\"%s\",\"cores\":%u,\"revision\":%u,\"sdk\":\"%d.%d.%d\","
+                 "\"build_id\":\"%s\",\"membership\":\"%s\",\"control\":\"%s\"}",
+                 (long long)(esp_timer_get_time() / 1000000), heap_caps_get_free_size(internal),
+                 heap_caps_get_total_size(internal), heap_caps_get_minimum_free_size(internal),
+                 heap_caps_get_free_size(external), heap_caps_get_total_size(external), CONFIG_IDF_TARGET,
+                 (unsigned)chip.cores, (unsigned)chip.revision, ESP_IDF_VERSION_MAJOR, ESP_IDF_VERSION_MINOR,
+                 ESP_IDF_VERSION_PATCH, build_id, state(m), state(c)) < 0)
+        return NULL;
+    return body;
 }
 
 static void completed(void *ctx, esp_err_t error)

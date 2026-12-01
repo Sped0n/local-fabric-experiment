@@ -3,20 +3,21 @@
 #include "sdkconfig.h"
 #include <stddef.h>
 #include <stdint.h>
-#include <time.h>
 
-// Held by the rule until its evaluation or action sequence terminates.
+#define TRACE_TRIGGER_BYTES 144
+
+// Only an in-flight run needs a monotonic start to measure its duration.
 typedef struct {
     int64_t start_us;
-    time_t wall;
+    int64_t wall_ms;
     uint32_t id;
-    char trigger[144];
+    char trigger[TRACE_TRIGGER_BYTES];
 } automation_trace_start_t;
 typedef struct {
-    automation_trace_start_t start;
-    uint32_t rule_id, slot, elapsed_ms;
+    int64_t wall_ms;
+    uint32_t id, rule_id, slot, elapsed_ms;
     const char *outcome; // Static storage.
-    char title[65], reason[160];
+    char trigger[TRACE_TRIGGER_BYTES], title[65], reason[160];
 } automation_trace_record_t;
 typedef struct {
     uint32_t next_id;

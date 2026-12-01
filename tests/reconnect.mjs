@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createClient } from "../components/http_server/web/mcp.js";
 
@@ -74,7 +75,7 @@ const setContact = (on) =>
 let queued = false;
 try {
   assert((await pipe.stat()).isFIFO());
-  let members, cutoff;
+  let members, beforeResume;
   docker("pause");
   try {
     members = await until(async () => {
@@ -88,7 +89,7 @@ try {
       members.length >= 2,
       "expected several logical devices on one subscription",
     );
-    cutoff = (await contactRows())[0]?.uptime_ms ?? -1;
+    beforeResume = await contactRows();
     await setContact(!original); // Applied on resume, before the new subscription's priming snapshot.
     queued = true;
   } finally {
@@ -108,18 +109,21 @@ try {
     assert.equal(state(snapshot), !original, "missing new baseline");
     return true;
   }, "complete snapshot");
-  assert(
-    !(await contactRows()).some((r) => r.uptime_ms > cutoff),
+  const afterResume = await contactRows();
+  // Other devices may evict older rows; no contact row should have been prepended.
+  assert.deepEqual(
+    afterResume,
+    beforeResume.slice(0, afterResume.length),
     "reconnect produced false contact activity",
   );
   await setContact(original);
-  await until(
-    async () =>
-      (await contactRows()).some(
-        (r) => r.uptime_ms > cutoff && r.current === original,
-      ),
-    "incremental contact activity",
-  );
+  await until(async () => {
+    const rows = await contactRows();
+    return (
+      rows[0]?.current === original &&
+      !isDeepStrictEqual(rows, afterResume.slice(0, rows.length))
+    );
+  }, "incremental contact activity");
   queued = false;
   console.log(
     `PASS: ${members.length} logical devices returned together; changed baseline stayed quiet; subsequent contact change recorded`,

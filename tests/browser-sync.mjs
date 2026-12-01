@@ -34,36 +34,20 @@ async function driver(
   return value;
 }
 const mcp = createClient(token, url);
-async function api(path, body, method) {
-  if (method === "DELETE") return mcp.call("rule.remove", { slot: 2 });
-  if (body) return mcp.call("device.action", body);
-  if (path.startsWith("/devices/"))
-    return JSON.parse(
-      await mcp.call("device.get", { device_id: Number(path.slice(9)) }),
-    );
-  return mcp.read("fabric:/" + path);
-}
-const rules = await api("/automation/rules");
-assert.equal(rules[1], null, "slot 2 must be unused");
-const { devices } = await mcp.read("fabric://devices/metadata");
-let sensor, light, ep;
-for (const id of Object.keys(devices)) {
-  const detail = await api("/devices/" + id),
-    d = detail;
-  for (const [name, e] of Object.entries(detail.endpoints)) {
-    if (e.clusters.boolean_state && name === "2") sensor = d.device_id;
-    if (
-      e.clusters.on_off &&
-      e.clusters.level_control &&
-      !e.clusters.color_control &&
-      name === "1"
-    ) {
-      light = d.device_id;
-      ep = +name;
-    }
-  }
+const slotRule = async () => (await mcp.read("fabric://automation/rules"))[1];
+assert.equal(await slotRule(), null, "slot 2 must be unused");
+const { devices } = await mcp.read("fabric://devices/state");
+let sensor, light;
+for (const [id, { endpoints }] of Object.entries(devices)) {
+  if (endpoints[2]?.clusters.boolean_state) sensor = Number(id);
+  const clusters = endpoints[1]?.clusters;
+  if (clusters?.on_off && clusters.level_control && !clusters.color_control)
+    light = Number(id);
 }
 assert(sensor && light, "missing contact + dimmable light");
+const initialPower =
+  devices[light].endpoints[1].clusters.on_off.properties.on.value;
+assert.equal(typeof initialPower, "boolean");
 const session = await driver("/session", {
   capabilities: {
     alwaysMatch: {
@@ -84,66 +68,186 @@ function editRule(script, ...args) {
     `return (async()=>{const f=document.querySelector('#rules form');const pause=()=>new Promise(resolve=>setTimeout(resolve,0));
  const field=(name,root=f)=>[...root.querySelectorAll('label')].find(l=>l.firstChild.textContent.trim()===name)?.querySelector('select,input,textarea');
  const button=(name,root=f)=>[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===name);
- const change=async(el,value,event='change')=>{if(!el)throw Error('missing control for '+value);el.value=value;if(el.value!==String(value))throw Error('missing value '+value);el.dispatchEvent(new Event(event,{bubbles:true}));await pause();};
- const click=async el=>{el.click();await pause();};const mode=async(v,accept)=>{const orig=window.confirm;let prompted=false;window.confirm=()=>{prompted=true;return accept;};try{await change(field('Mode'),v);}finally{window.confirm=orig;}if(!prompted)throw Error('missing reset confirmation');};
+ const reveal=el=>{const panel=el?.closest('details:not([open])');if(panel)panel.querySelector('summary').click();};
+ const change=async(el,value,event='change')=>{reveal(el);if(el?.tagName==='SELECT' && ![...el.options].some(o=>o.value===String(value)) && el.closest('.rule-row')){const g=field('Device or source',el.closest('fieldset'));if(g && g!==el){g.value=String(value).split(/[/:]/)[0];g.dispatchEvent(new Event('change',{bubbles:true}));await pause();}}if(!el)throw Error('missing control for '+value);el.value=value;if(el.value!==String(value))throw Error('missing value '+value);el.dispatchEvent(new Event(event,{bubbles:true}));await pause();};
+ const click=async el=>{reveal(el);el.click();await pause();};const mode=async(v,accept)=>{const orig=window.confirm;let prompted=false;window.confirm=()=>{prompted=true;return accept;};try{await change(field('Mode'),v);}finally{window.confirm=orig;}if(!prompted)throw Error('missing reset confirmation');};
  ${script}
  })()`,
     ...args,
   );
 }
 let installed = false;
-async function login() {
+async function login(remember = false) {
   await cmd("/url", { url });
   await js(
-    "const f=document.forms[0];f.secret.value=arguments[0];f.requestSubmit()",
+    `const f=document.forms[0];
+     if (!f?.secret || f.remember.checked) throw Error("expected opt-in login");
+     f.secret.value=arguments[0]; f.remember.checked=arguments[1]; f.requestSubmit()`,
     token,
+    remember,
   );
-  try {
-    await until(
-      () =>
-        js(
-          'return !!document.querySelector("article") && !!document.querySelector("section:last-of-type fieldset")',
-        ),
-      "device and rule snapshot",
-    );
-  } catch (e) {
-    console.error(
-      await js(
-        'return [document.querySelector("header")?.innerText,document.querySelector("output")?.innerText,document.querySelectorAll("article").length,Array.from(document.querySelectorAll("h2"),e=>e.innerText)]',
+  await until(
+    () =>
+      js(
+        `return !!document.querySelector('.device-card') && !!document.querySelector('a[href="#automation"]')`,
       ),
-    );
-    throw e;
-  }
+    "device and rule snapshot",
+  );
+}
+async function navigate(page) {
+  await js(
+    `const menu=document.querySelector('.open-menu');    if(menu.checkVisibility()) { menu.click(); if(!document.querySelector('dialog:modal'))throw Error('drawer did not open'); }
+    const link=[...document.querySelectorAll('nav a')].find(a=>a.hash.split('/')[0]==='#'+arguments[0] && a.checkVisibility());
+    if(!link)throw Error('missing navigation: '+arguments[0]);link.click()`,
+    page,
+  );
+  const labels = {
+    status: "System Status",
+    settings: "System Settings",
+    automation: "Automation",
+    devices: "Devices",
+    activity: "Activity",
+  };
+  await until(
+    () =>
+      js(
+        "return location.hash.split('/')[0]==='#'+arguments[0] && !document.querySelector('dialog[open]') && ([...document.querySelectorAll('h1')].find(h=>h.checkVisibility())?.textContent===arguments[1] || (arguments[0]==='automation' && document.querySelector('.editor')?.checkVisibility()))",
+        page,
+        labels[page],
+      ),
+    "navigate to " + page,
+  );
+  assert(
+    await js(
+      "const m=document.querySelector('.workspace main');const p=m.querySelector('.page');return p.scrollWidth<=p.clientWidth && m.scrollWidth<=m.clientWidth && document.documentElement.scrollWidth<=innerWidth",
+    ),
+    "page overflow: " + page,
+  );
+}
+async function openLight() {
+  await js(
+    "[...document.querySelectorAll('.device-link')].find(a=>a.hash==='#devices/'+arguments[0]).click()",
+    light,
+  );
+  await until(
+    () => js("return !!document.querySelector('.device-detail h1')"),
+    "selected light",
+  );
 }
 async function reading(expected) {
   return js(
-    'const d=[...document.querySelectorAll("article")].find(a=>a.querySelector("h3").innerText.includes("#"+arguments[0]+" ·"));return d?.querySelector(".value strong")?.innerText===arguments[1]',
+    "const tile=[...document.querySelectorAll('.device-link')].find(a=>a.hash==='#devices/'+arguments[0])?.parentElement;return (document.querySelector('.device-detail .power')??tile?.querySelector('.power'))?.getAttribute('aria-pressed')===arguments[1]",
     light,
     String(expected),
   );
 }
 try {
   await login();
-  await cmd("/window/rect", { width: 390, height: 820 });
-  assert(
-    await js("return document.documentElement.scrollWidth<=innerWidth"),
-    "mobile viewport overflow",
+  await cmd("/refresh", {});
+  await until(
+    () => js("return !!document.querySelector('.device-card')"),
+    "tab login survives refresh",
   );
+  await cmd("/window/rect", { width: 390, height: 820 });
+  for (const page of [
+    "status",
+    "settings",
+    "activity",
+    "automation",
+    "devices",
+  ])
+    await navigate(page);
   await cmd("/window/rect", { width: 1280, height: 850 });
+  await js(`document.querySelector('[aria-label="Collapse sidebar"]').click()`);
+  await js(`document.querySelector('[aria-label="Expand sidebar"]').click()`);
+  await navigate("status");
+  assert.match(
+    await js("return document.querySelector('.system-status').innerText"),
+    /KiB/,
+  );
+  const uptime = () =>
+    js(
+      "return [...document.querySelectorAll('.info dt')].find(x=>x.textContent==='Uptime').nextElementSibling.textContent",
+    );
+  const start = await uptime();
+  await until(
+    async () => (await uptime()) !== start,
+    "status automatically sampled",
+  );
+  await navigate("devices");
   assert(
     await js(
-      "return getComputedStyle(document.querySelector('#devices>div')).display==='grid' && document.documentElement.scrollWidth<=innerWidth",
+      "return getComputedStyle(document.querySelector('.device-grid')).gridTemplateColumns.split(' ').length>=2",
     ),
     "desktop device grid",
   );
+  await cmd("/window/rect", { width: 390, height: 820 });
+  const tile = (body) =>
+    js(
+      "const tile=[...document.querySelectorAll('.device-link')].find(a=>a.hash==='#devices/'+arguments[0]).parentElement;" +
+        body,
+      light,
+    );
+  if (!initialPower) await tile("tile.querySelector('.power').click()");
+  await until(() => reading(true), "grid power on");
+  await openLight();
+  const slider = () =>
+    js(
+      "return document.querySelector('.device-detail input[aria-label=Brightness]').valueAsNumber",
+    );
+  const brightness = await slider(),
+    target = brightness > 50 ? 35 : 70;
+  const level = (v) =>
+    js(
+      "const s=document.querySelector('.device-detail input[aria-label=Brightness]');s.value=arguments[0];s.dispatchEvent(new Event('change',{bubbles:true}))",
+      v,
+    );
+  try {
+    await level(target);
+    await until(async () => (await slider()) === target, "reported brightness");
+  } finally {
+    await level(brightness);
+  }
+  await until(
+    async () => (await slider()) === brightness,
+    "restored brightness",
+  );
+  await js("document.querySelector('.device-detail .power').click()");
+  await until(() => reading(false), "detail power off");
+  await until(
+    () =>
+      js(
+        "return document.querySelector('.device-detail output').textContent.startsWith('Sent')",
+      ),
+    "command acknowledgment",
+  );
+  await until(
+    () =>
+      js(
+        "const rows=[...document.querySelectorAll('.device-detail .history li')];return rows.length>0 && rows.every(x=>x.querySelector('small')?.textContent.startsWith('#'+arguments[0]+'/'))",
+        light,
+      ),
+    "device-scoped activity",
+  );
+  await cmd("/window/rect", { width: 1280, height: 850 });
   const first = await cmd("/window");
   const second = await cmd("/window/new", { type: "tab" });
   await cmd("/window", { handle: second.handle });
-  await login();
+  await login(true);
+  const fresh = await cmd("/window/new", { type: "tab" });
+  await cmd("/window", { handle: fresh.handle });
+  await cmd("/url", { url });
+  await until(
+    () => js('return !!document.querySelector(".device-card")'),
+    "remembered login in a new tab",
+  );
+  await driver(root + "/window", undefined, "DELETE");
+  await cmd("/window", { handle: second.handle });
+  await openLight();
   // Select the disposable light by ID. A metadata notification updates another tab without discarding its draft.
   const cardJs = (body, ...args) =>
     js(
-      "const card=[...document.querySelectorAll('article')].find(a=>a.querySelector('h3 small').textContent.startsWith('#'+arguments[0]+' ·'));" +
+      "const card=[...document.querySelectorAll('article')].find(a=>a.querySelector('.view-header p')?.textContent.startsWith('#'+arguments[0]+' ·'));" +
         body,
       light,
       ...args,
@@ -156,6 +260,7 @@ try {
     name = "Fixture " + suffix,
     room = "Room " + suffix;
   try {
+    await cardJs("card.querySelector('.manage-device summary').click()");
     await cardJs(
       "[...card.querySelectorAll('button')].find(b=>b.textContent.trim()==='Edit name & room').click()",
     );
@@ -163,6 +268,7 @@ try {
       "card.querySelector('input[name=name]').value='unsaved draft'",
     );
     await cmd("/window", { handle: first });
+    await cardJs("card.querySelector('.manage-device summary').click()");
     await cardJs(
       "[...card.querySelectorAll('button')].find(b=>b.textContent.trim()==='Edit name & room').click()",
     );
@@ -175,7 +281,7 @@ try {
     await until(
       () =>
         cardJs(
-          "return card.querySelector('h3').textContent.includes(arguments[1]) && card.querySelector('h3 small').textContent.includes(arguments[2])",
+          "return card.querySelector('h1').textContent.includes(arguments[1]) && card.querySelector('.view-header p').textContent.includes(arguments[2])",
           name,
           room,
         ),
@@ -185,14 +291,16 @@ try {
       await cardJs("return card.querySelector('input[name=name]').value"),
       "unsaved draft",
     );
+    await js("document.querySelector('.device-detail > a').click()");
     await js(
-      "const s=document.querySelector('#devices>label select');s.value=arguments[0];s.dispatchEvent(new Event('change',{bubbles:true}))",
+      "[...document.querySelectorAll('.rooms button')].find(b=>b.textContent===arguments[0]).click()",
       room,
     );
     await until(
-      () => js("return document.querySelectorAll('article').length===1"),
+      () => js("return document.querySelectorAll('.device-card').length===1"),
       "room filter",
     );
+    await openLight();
   } finally {
     const current = (await mcp.read("fabric://devices/metadata")).devices[
       light
@@ -207,7 +315,7 @@ try {
   await until(
     () =>
       cardJs(
-        "return card.querySelector('h3').textContent.includes(arguments[1])",
+        "return card.querySelector('h1').textContent.includes(arguments[1])",
         original.name,
       ),
     "restored fixture identity",
@@ -216,34 +324,61 @@ try {
     pipe,
     '{"Name":"SetBooleanState","EndpointId":2,"NewState":false}\n',
   );
-  await api("/action", {
-    device_id: light,
-    endpoint_id: ep,
-    cluster: "on_off",
-    action: "set",
-    arguments: { on: false },
-  });
-  await until(() => reading(false), "second tab light off");
+  await js("document.querySelector('.device-detail > a').click()");
+  await until(
+    () => js("return !!document.querySelector('.room-section')"),
+    "back to rooms",
+  );
+  await js("document.querySelector('#device-browser .primary-link').click()");
+  const { membership } = await mcp.read("fabric://status");
+  await until(
+    () =>
+      js(
+        "return [...document.querySelectorAll('.page-body p')].some(p=>p.textContent==='Board membership: '+arguments[0])",
+        membership,
+      ),
+    "board-wide membership shown separately",
+  );
+  await js(
+    `document.querySelector('.page-body > section a[href="#devices"]').click()`,
+  );
+  await until(() => reading(false), "pairing return to room controls");
   await cmd("/window", { handle: first });
   await until(() => reading(false), "first tab light off");
+  await js("document.querySelector('.device-detail .view-header a').click()");
+  await until(
+    () => js("return !!document.querySelector('#rules form')"),
+    "create from device",
+  );
   await editRule(
-    `await change(document.querySelector('#rules>label select'),'2');const trigger=field('When input');const when=trigger.closest('fieldset');
-    if(f.querySelector('.conditions legend'))throw Error('empty If section visible');
-    const lux=[...trigger.options].find(o=>o.value.endsWith('/illuminance_lux'));const enumMode=[...trigger.options].find(o=>o.value.endsWith('/rvc_run_mode/mode'));
-    if(lux&&enumMode){await change(trigger,lux.value);const num=when.querySelector('input[type=number]');if(num.step!=='1'||num.min!=='0')throw Error('wrong lux schema');await change(trigger,enumMode.value);if(when.querySelector('input')||![...when.querySelectorAll('option')].some(o=>o.textContent==='Cleaning'&&o.value==='1'))throw Error('missing numeric enum choices');}
+    `if(field('Device or source').value!==String(arguments[0]))throw Error('missing device context');await change(field('Title'),'Browser visual relay','input');`,
+    light,
+  );
+  await navigate("activity");
+  await navigate("automation");
+  const watchPath = (cluster, prop) =>
+    Object.entries(devices).flatMap(([id, d]) =>
+      Object.entries(d.endpoints)
+        .filter(([, ep]) => ep.clusters[cluster]?.properties?.[prop])
+        .map(([ep]) => [id, ep, cluster, prop].join("/")),
+    )[0];
+  await editRule(
+    `if(field('Title').value!=='Browser visual relay')throw Error('draft lost on navigation');const trigger=field('When input');const when=trigger.closest('fieldset');
+    if(f.querySelector('.conditions details'))throw Error('empty condition has an editor');
+    const lux=arguments[2],enumMode=arguments[3];
+    if(lux&&enumMode){await change(trigger,lux);const num=when.querySelector('input[type=number]');if(num.step!=='1'||num.min!=='0')throw Error('wrong lux schema');await change(trigger,enumMode);if(when.querySelector('input')||![...when.querySelectorAll('option')].some(o=>o.textContent==='Cleaning'&&o.value==='1'))throw Error('missing numeric enum choices');}
     await change(trigger,arguments[0]+'/2/boolean_state/state');if(when.querySelector('input'))throw Error('boolean must not have an operand');
     await click(button('Add condition'));await change(field('If input'),arguments[1]+'/1/on_off/on');await change(field('Operator',field('If input').closest('fieldset')),'false');
     await click(button('Add condition'));await change(field('And condition'),arguments[1]+'/1/level_control/level_percent');const row=field('And condition').closest('fieldset');await change(field('Operator',row),'>=');await change(row.querySelector('input'),'0','input');
     await change(field('Action'),arguments[1]+'/1/on_off/set');await change(f.elements.on,'true','input');f.requestSubmit();`,
     sensor,
     light,
+    watchPath("illuminance_measurement", "illuminance_lux") ?? null,
+    watchPath("rvc_run_mode", "mode") ?? null,
   );
-  await until(
-    async () => Boolean((await api("/automation/rules"))[1]),
-    "visual rule saved",
-  );
+  await until(async () => Boolean(await slotRule()), "visual rule saved");
   installed = true;
-  const saved = (await api("/automation/rules"))[1];
+  const saved = await slotRule();
   assert.equal(saved.editor.when.op, "true");
   assert.deepEqual(
     saved.editor.conditions.map((c) => c.op),
@@ -260,19 +395,21 @@ try {
     }),
   );
   await editRule(
-    `await mode('raw',false);if(field('Mode').value!=='visual')throw Error('lost draft');await mode('raw',true);if(f.querySelector('textarea')?.value!==''||f.querySelectorAll('fieldset select').length!==2)throw Error('raw mode retained visual selectors');`,
+    `await mode('raw',false);if(field('Mode').value!=='visual')throw Error('lost draft');await mode('raw',true);if(f.querySelector('textarea')?.value!==''||f.querySelector('[data-then-step]'))throw Error('raw mode retained visual selectors');`,
   );
   await sleep(500);
   await writeFile(
     pipe,
     '{"Name":"SetBooleanState","EndpointId":2,"NewState":true}\n',
   );
+  await navigate("devices");
   await until(() => reading(true), "first tab observed light on");
   await cmd("/window", { handle: second.handle });
   await until(() => reading(true), "second tab observed light on");
   // The unsaved switch to raw did not stop the visual rule. Save a self-contained
   // falling-edge rule and verify its Matter action through the other browser.
   await cmd("/window", { handle: first });
+  await navigate("automation");
   const source = `if event.current or not matter.get_property(${light}, 1, "on_off", "on") then return end
     matter.invoke_action(${light}, 1, "on_off", "set", {on=false})`;
   await editRule(
@@ -281,10 +418,10 @@ try {
     sensor,
   );
   await until(
-    async () => (await api("/automation/rules"))[1]?.source === source,
+    async () => (await slotRule())?.source === source,
     "raw rule saved",
   );
-  const raw = (await api("/automation/rules"))[1];
+  const raw = await slotRule();
   assert(!raw.editor);
   assert.equal(raw.when.device, sensor);
   assert(
@@ -311,10 +448,10 @@ try {
     light,
   );
   await until(
-    async () => Array.isArray((await api("/automation/rules"))[1]?.when),
+    async () => Array.isArray((await slotRule())?.when),
     "compound visual rule saved",
   );
-  const compound = (await api("/automation/rules"))[1];
+  const compound = await slotRule();
   assert.deepEqual(compound.when[1], { name: "clock", clock: "minute" });
   assert.deepEqual(compound.editor.when[1], {
     name: "clock",
@@ -331,13 +468,10 @@ try {
   assert.equal(compound.editor.action[3].native, "demo.enqueue_note");
   assert.match(compound.source, /ready\(event.previous\)/);
   await js(
-    "[...document.querySelectorAll('summary')].find(s=>s.textContent==='Automation traces').click()",
+    "document.querySelector('.advanced summary').click(); document.querySelector('.advanced a').click()",
   );
   await until(
-    () =>
-      js(
-        "return !![...document.querySelectorAll('#rules details select')].find(s=>s.options[0]?.text==='All rules')",
-      ),
+    () => js("return !!document.querySelector('#rules .traces ul')"),
     "live traces opened",
   );
   await sleep(400);
@@ -345,24 +479,26 @@ try {
     pipe,
     '{"Name":"SetBooleanState","EndpointId":2,"NewState":true}\n',
   );
+  await cmd("/window", { handle: second.handle });
   await until(
     () => reading(true),
     "visual property plus minute rule turned on light",
   );
   await until(() => reading(false), "delayed OFF reported by Matter peer");
+  await navigate("activity");
   await until(
     () =>
       js(
-        "return [...document.querySelectorAll('#activity li')].filter(e=>e.textContent.includes('#'+arguments[0]+'/'+arguments[1]+' on_off.on:')).slice(0,2).map(e=>e.textContent.split('on_off.on: ')[1].split(' ·')[0]).join(',') === 'off,on'",
+        "return [...document.querySelectorAll('#activity-feed li')].filter(e=>e.querySelector('small')?.textContent.startsWith('#'+arguments[0]+'/1 ·') && e.title==='on_off.on').slice(0,2).map(e=>e.querySelector('strong').textContent).join(',') === 'Off,On'",
         light,
-        ep,
       ),
     "reported light transitions visible separately from rule traces",
   );
   await until(
-    async () => (await api("/automation/rules"))[1]?.diagnostic === "completed",
+    async () => (await slotRule())?.diagnostic === "completed",
     "last command acknowledged",
   );
+  await cmd("/window", { handle: first });
   const feed = await mcp.read("fabric://automation/runs");
   const latest = feed.finished.find(
     (r) => r.rule_id === compound.rule_id && r.outcome === "completed",
@@ -374,13 +510,16 @@ try {
   await until(
     () =>
       js(
-        "return [...document.querySelectorAll('#rules details li')].some(r=>r.textContent.trim().startsWith('Run #'+arguments[0]+' ·') && r.textContent.includes('false → true'))",
+        "return [...document.querySelectorAll('#rules .traces li')].some(r=>r.textContent.trim().startsWith('Run #'+arguments[0]+' ·') && r.textContent.includes('false → true'))",
         latest.id,
       ),
     "terminal trace delivered to open viewer",
   );
-  await js(
-    "const s=document.querySelector('#rules details select');s.value='rule';s.dispatchEvent(new Event('change',{bubbles:true}));",
+
+  await js("document.querySelector('.traces .back-link').click()");
+  await until(
+    () => js("return document.querySelector('.editor')?.checkVisibility()"),
+    "return from run history",
   );
   await editRule(
     `await change(field('Schedule'),'at');await change(field('Time'),'18:00','input');for(const day of ['Mon','Thu','Fri','Sat','Sun'])await click(button(day));
@@ -388,11 +527,10 @@ try {
   if(getComputedStyle(button('Tue')).backgroundColor===getComputedStyle(button('Mon')).backgroundColor)throw Error('selected weekday not visibly distinguished');f.requestSubmit();`,
   );
   await until(
-    async () =>
-      (await api("/automation/rules"))[1]?.editor?.when?.[1]?.at === 1080,
+    async () => (await slotRule())?.editor?.when?.[1]?.at === 1080,
     "At rule saved",
   );
-  assert.deepEqual((await api("/automation/rules"))[1].editor.when[1], {
+  assert.deepEqual((await slotRule()).editor.when[1], {
     name: "clock",
     clock: "minute",
     at: 1080,
@@ -403,39 +541,61 @@ try {
   );
   await until(
     async () =>
-      (await api("/automation/rules"))[1]?.source ===
-      "return event.current.now.minute",
+      (await slotRule())?.source === "return event.current.now.minute",
     "raw clock rule saved",
   );
-  assert.deepEqual((await api("/automation/rules"))[1].when, [
-    { name: "now", clock: "minute" },
-  ]);
-  await editRule(
-    `await change(document.querySelector('#rules>label select'),'1');`,
-  );
+  assert.deepEqual((await slotRule()).when, [{ name: "now", clock: "minute" }]);
+  await navigate("automation");
+  await js("document.querySelector('.rule-list a').click()");
   await until(
-    () =>
-      js(
-        "return ![...document.querySelectorAll('#rules details li')].some(b=>b.textContent.trim().startsWith('Run #'+arguments[0]+' ·'))",
-        latest.id,
-      ),
-    "selected rule excludes another rule’s history",
+    () => js("return !!document.querySelector('#rules .editor')"),
+    "opened another rule",
   );
   await js(
-    "const s=document.querySelector('#rules details select');s.value='all';s.dispatchEvent(new Event('change',{bubbles:true}));",
+    "document.querySelector('.advanced summary').click();document.querySelector('.advanced a').click()",
   );
   await until(
     () =>
       js(
-        "return [...document.querySelectorAll('#rules details li')].some(b=>b.textContent.trim().startsWith('Run #'+arguments[0]+' ·'))",
+        "const list=document.querySelector('.traces ul');return list && !list.textContent.includes('Loading') && !list.textContent.includes('Run #'+arguments[0]+' ·')",
         latest.id,
       ),
-    "global history includes earlier rule run",
+    "another rule excludes fixture trace",
+  );
+  await navigate("automation");
+  await js(
+    "document.querySelector('.view-actions a[href=\"#automation/history\"]').click()",
+  );
+  await until(
+    () =>
+      js(
+        "return document.querySelector('.traces ul')?.textContent.includes('Run #'+arguments[0]+' ·')",
+        latest.id,
+      ),
+    "global history includes fixture trace",
   );
   console.log(
     "PASS: cross-tab metadata, live automation, device activity and filtered terminal traces",
   );
 } finally {
   await driver(root, undefined, "DELETE");
-  if (installed) await api("/rules/2", undefined, "DELETE");
+  if (installed) {
+    await mcp.call("rule.remove", { slot: 2 });
+    await writeFile(
+      pipe,
+      '{"Name":"SetBooleanState","EndpointId":2,"NewState":false}\n',
+    );
+  }
+  if (
+    (await mcp.read("fabric://devices/state")).devices[light]?.endpoints[1]
+      ?.clusters.on_off.properties.on.value !== initialPower
+  ) {
+    await mcp.call("device.action", {
+      device_id: light,
+      endpoint_id: 1,
+      cluster: "on_off",
+      action: "set",
+      arguments: { on: initialPower },
+    });
+  }
 }

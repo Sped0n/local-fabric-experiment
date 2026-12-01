@@ -1,5 +1,5 @@
 dependencies:
-  sped0n/esp_matter: "==1.7.0-rc0.2"
+  sped0n/esp_matter: "==1.7.0-rc0.3"
   espressif/lua:
     version: "==5.5.1"
     matches:

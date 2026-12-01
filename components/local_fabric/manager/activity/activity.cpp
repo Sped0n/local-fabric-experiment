@@ -1,5 +1,5 @@
-#include "esp_timer.h"
 #include <cstdlib>
+#include "private/clock.h"
 #include "private/json.h"
 #include "private/manager.h"
 #include "private/utf8.h"
@@ -11,8 +11,7 @@ void device_activity_append(device_activity_t *activity, uint32_t device, uint16
     const cJSON *value = cJSON_GetObjectItemCaseSensitive(property, "value");
     auto &row = activity->entries[activity->next];
     row = {};
-    row.uptime_ms = esp_timer_get_time() / 1000;
-    row.wall = time(nullptr);
+    row.wall_ms = fabric_wall_time_ms();
     row.cluster = cluster;
     row.device = device;
     row.endpoint = endpoint;
@@ -62,12 +61,8 @@ static void write_row(fabric_json_output_t *out, const device_activity_entry_t &
     }
     if (e.truncated)
         fabric_json_raw(out, ",\"truncated\":true");
-    fabric_json_raw(out, ",\"uptime_ms\":");
-    fabric_json_number(out, e.uptime_ms);
-    if (e.wall >= 1577836800) {
-        fabric_json_raw(out, ",\"time\":");
-        fabric_json_number(out, e.wall);
-    }
+    fabric_json_raw(out, ",\"time\":");
+    fabric_json_number(out, e.wall_ms / 1000.0);
     fabric_json_raw(out, "}");
 }
 esp_err_t fabric_manager_activity_json(fabric_manager_handle_t manager, char **out)

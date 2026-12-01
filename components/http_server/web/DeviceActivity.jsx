@@ -1,20 +1,51 @@
 import { For } from "solid-js";
-import { deviceActivity } from "./connection.js";
+import { deviceActivity, devices } from "./connection.js";
+import { historyTime } from "./history.js";
+import { capabilityName, reading } from "./devices/capabilities.js";
 
-function value(row) {
-  if (row.current == null) return "unknown";
-  if (row.cluster === "on_off") return row.current ? "on" : "off";
-  if (row.cluster === "occupancy_sensing") return row.current ? "occupied" : "unoccupied";
-  return String(row.current) + (row.truncated ? "…" : "") + (row.unit ? " " + row.unit : "");
-}
-export function DeviceActivity() {
+export function DeviceActivity(p) {
   return (
-    <section id="activity">
-      <h2>Device activity</h2>
-      <p>Recent reported property changes · since restart</p>
-      <ol class="max-h-56 overflow-auto">
-        <For each={deviceActivity() ?? []} fallback={<li>{deviceActivity() ? "No device transitions yet." : "Loading…"}</li>}>
-          {(r) => <li>#{r.device}/{r.endpoint} {r.cluster}.{r.property}: {value(r)} · {r.time ? new Date(r.time * 1000).toLocaleString() : `boot +${Math.floor(r.uptime_ms / 1000)}s`}</li>}
+    <section id={p.deviceId ? undefined : "activity-feed"}>
+      <h2>{p.deviceId ? "Recent activity" : "Since restart"}</h2>
+      <ol class="history">
+        <For
+          each={(deviceActivity() ?? []).filter(
+            (row) => !p.deviceId || row.device === p.deviceId,
+          )}
+          fallback={
+            <li>
+              {deviceActivity() ? "No device transitions yet." : "Loading…"}
+            </li>
+          }
+        >
+          {(row) => {
+            const device = () =>
+              devices.find((d) => d.device_id === row.device);
+            const property = capabilityName(row.cluster, row.property);
+            return (
+              <li title={row.cluster + "." + row.property}>
+                <div class="history-event">
+                  <span>
+                    {p.deviceId
+                      ? property
+                      : (device()?.name ?? "Device #" + row.device) +
+                        " · " +
+                        property}
+                  </span>
+                  <strong>
+                    {reading(row.cluster, row.property, {
+                      value: row.current,
+                      unit: row.unit,
+                    })}
+                    {row.truncated ? "…" : ""}
+                  </strong>
+                </div>
+                <small>
+                  #{row.device}/{row.endpoint} · {historyTime(row.time)}
+                </small>
+              </li>
+            );
+          }}
         </For>
       </ol>
     </section>
