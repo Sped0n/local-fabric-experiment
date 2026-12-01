@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { For } from "solid-js";
 
 const minutes = (s) => {
   const [h, m] = s.split(":").map(Number);
@@ -7,7 +7,7 @@ const minutes = (s) => {
 const hhmm = (m) =>
   [Math.floor(m / 60), m % 60].map((n) => String(n).padStart(2, "0")).join(":");
 const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const clockOption = { clock: "minute", label: "Local clock · every minute" };
+const clockOption = { clock: "minute", label: "Local clock" };
 function ClockFields(p) {
   const days = () =>
     p.input.weekdays ??
@@ -34,22 +34,20 @@ function ClockFields(p) {
   }
   return (
     <>
-      <Show when={!p.condition}>
-        <label>
-          Schedule
-          <select
-            value={p.input.at !== undefined ? "at" : "during"}
-            onChange={(e) => mode(e.currentTarget.value === "at")}
-          >
-            <option value="at" selected={p.input.at !== undefined}>
-              At
-            </option>
-            <option value="during" selected={p.input.at === undefined}>
-              During
-            </option>
-          </select>
-        </label>
-      </Show>
+      <label>
+        Schedule
+        <select
+          value={p.input.at !== undefined ? "at" : "during"}
+          onChange={(e) => mode(e.currentTarget.value === "at")}
+        >
+          <option value="at" selected={p.input.at !== undefined}>
+            At
+          </option>
+          <option value="during" selected={p.input.at === undefined}>
+            During
+          </option>
+        </select>
+      </label>
       <For each={p.input.at !== undefined ? ["at"] : ["start", "end"]}>
         {(key) => (
           <label>

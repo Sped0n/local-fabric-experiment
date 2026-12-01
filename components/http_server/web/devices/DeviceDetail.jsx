@@ -62,7 +62,6 @@ export function DeviceDetail(p) {
       <details class="manage-device">
         <summary>Manage device</summary>
         <div class="device-tools">
-          {" "}
           <Show
             when={draft()}
             fallback={
@@ -104,10 +103,12 @@ export function DeviceDetail(p) {
                     Room
                     <input name="room" maxlength="63" value={initial().room} />
                   </label>
-                  <button>Save identity</button>
-                  <button type="button" onClick={() => setDraft(null)}>
-                    Cancel
-                  </button>
+                  <div class="view-actions">
+                    <button>Save identity</button>
+                    <button type="button" onClick={() => setDraft(null)}>
+                      Cancel
+                    </button>
+                  </div>
                 </form>
               );
             }}

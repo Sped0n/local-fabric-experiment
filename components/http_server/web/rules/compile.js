@@ -11,13 +11,14 @@ const literal = (v) => (typeof v === "string" ? quote(v) : String(v));
 const fail = (msg) => {
   throw Error(msg);
 };
-function path(p) {
-  return {
-    device: p.device,
-    endpoint: p.endpoint,
-    cluster: p.cluster,
-    property: p.property,
-  };
+function sameSource(a, b) {
+  if (a.clock || b.clock) return a.clock === b.clock;
+  return (
+    a.device === b.device &&
+    a.endpoint === b.endpoint &&
+    a.cluster === b.cluster &&
+    a.property === b.property
+  );
 }
 function clockTest(c) {
   const tests = ["v"];
@@ -83,18 +84,11 @@ function validValue(v, s) {
       return false;
   }
 }
-function test(p, properties, changes) {
+function test(p, properties) {
   if (p.clock === "minute") return clockTest(p);
-  const prop = properties.find(
-    (x) =>
-      x.device === p.device &&
-      x.endpoint === p.endpoint &&
-      x.cluster === p.cluster &&
-      x.property === p.property,
-  )?.meta;
+  const prop = properties.find((x) => sameSource(x, p))?.meta;
   if (!prop || p.type !== prop.type)
     fail("Unknown or changed property: " + p.property);
-  if (changes && p.op === "changes") return "true";
   if (p.type === "boolean" && ["true", "false"].includes(p.op))
     return "v == " + p.op;
   if (
@@ -154,64 +148,46 @@ function step(s, actions) {
         ) +
         ")";
 }
-export function compileVisual(editor, properties, actions) {
-  const inputs = list(editor.when),
-    named = Array.isArray(editor.when),
+function compileVisual(when, editor, properties, actions) {
+  const watches = when ? list(when) : [],
+    named = Array.isArray(when),
     lines = [];
-  if (inputs.length < 1 || inputs.length > 4) fail("Select 1–4 inputs");
-  const predicates = inputs.map((p) => test(p, properties, !named));
-  const watches = inputs.map((p) =>
-    p.clock
-      ? { name: p.name, clock: "minute" }
-      : named
-        ? { name: p.name, ...path(p) }
-        : path(p),
-  );
-  if (named) {
+  if (!watches.length || watches.length > 4) fail("Select 1–4 watch sources");
+  for (const [i, w] of watches.entries()) {
     if (
-      inputs.some(
-        (p) =>
-          typeof p.name !== "string" ||
-          !/^[A-Za-z_][A-Za-z0-9_]{0,22}$/.test(p.name),
-      ) ||
-      new Set(inputs.map((p) => p.name)).size !== inputs.length
+      w.clock
+        ? w.clock !== "minute" || !named
+        : !properties.some((p) => sameSource(w, p))
     )
-      fail("Use unique Lua input names");
+      fail("Unknown watch source");
     if (
-      new Set(watches.map(({ name, ...p }) => JSON.stringify(p))).size !==
-      inputs.length
+      named &&
+      (typeof w.name !== "string" ||
+        !/^[A-Za-z_][A-Za-z0-9_]{0,22}$/.test(w.name))
     )
-      fail("Duplicate input");
-    lines.push("local function ready(s)");
-    inputs.forEach((p, i) =>
-      lines.push(
-        " local v=s[" + quote(p.name) + "]",
-        " if not (" + predicates[i] + ") then return false end",
-      ),
-    );
-    lines.push(" return true", "end");
-    for (const p of inputs)
-      if (p.at !== undefined)
-        lines.push(
-          "local p=event.previous[" + quote(p.name) + "]",
-          "if p.hour*60+p.minute == " + p.at + " then return end",
-        );
-    lines.push(
-      "if ready(event.previous) or not ready(event.current) then return end",
-    );
-  } else if (editor.when.op !== "changes") {
-    lines.push(
-      "local function ready(v) return " + predicates[0] + " end",
-      "if ready(event.previous) or not ready(event.current) then return end",
-    );
+      fail("Invalid watch name");
+    if (
+      watches
+        .slice(0, i)
+        .some((p) => sameSource(w, p) || (named && p.name === w.name))
+    )
+      fail("Duplicate watch source or name");
   }
   if ((editor.conditions?.length ?? 0) > 4) fail("At most four conditions");
   for (const p of editor.conditions ?? []) {
-    const read = p.clock
-      ? "automation.local_time()"
-      : "matter.get_property(" +
-        [p.device, p.endpoint, quote(p.cluster), quote(p.property)].join(",") +
-        ")";
+    // Use the engine's captured value for watched sources, including the minute that woke the rule.
+    const watched = watches.find((w) => sameSource(w, p));
+    const read = watched
+      ? named
+        ? "event.current[" + quote(watched.name) + "]"
+        : "event.current"
+      : p.clock
+        ? "automation.local_time()"
+        : "matter.get_property(" +
+          [p.device, p.endpoint, quote(p.cluster), quote(p.property)].join(
+            ",",
+          ) +
+          ")";
     const label = p.clock
       ? "Outside selected local schedule"
       : "#" +
@@ -228,7 +204,7 @@ export function compileVisual(editor, properties, actions) {
     lines.push(
       "local v=" + read,
       "if not (" +
-        test(p, properties, false) +
+        test(p, properties) +
         ") then return automation.skip(" +
         quote(label) +
         (p.clock ? "" : ", v") +
@@ -238,20 +214,16 @@ export function compileVisual(editor, properties, actions) {
   const steps = list(editor.action);
   if (!steps.length || steps.length > 8) fail("Select 1–8 actions");
   lines.push(...steps.map((s) => step(s, actions)));
-  return {
-    when: named ? watches : watches[0],
-    source: lines.join("\n"),
-    editor,
-  };
+  return lines.join("\n");
 }
 export function savedRule(draft, properties, actions) {
-  const rule = { enabled: draft.enabled, title: draft.title };
-  if (draft.mode === "raw")
-    Object.assign(rule, { when: draft.when, source: draft.source });
+  const rule = { enabled: draft.enabled, title: draft.title, when: draft.when };
+  if (draft.mode === "raw") rule.source = draft.source;
   else {
-    const editor = { when: draft.when, action: draft.action };
+    const editor = { action: draft.action };
     if (draft.conditions?.length) editor.conditions = draft.conditions;
-    Object.assign(rule, compileVisual(editor, properties, actions));
+    rule.source = compileVisual(rule.when, editor, properties, actions);
+    rule.editor = editor;
   }
   if (new TextEncoder().encode(JSON.stringify(rule)).length > 3072)
     fail("Rule exceeds 3072 bytes");

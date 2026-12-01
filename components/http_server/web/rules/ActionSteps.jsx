@@ -2,21 +2,27 @@ import { For, Show } from "solid-js";
 import { Fields, parameters } from "../fields.jsx";
 import { Selector, pathKey, describePath } from "./PropertyFields.jsx";
 
+import { AddRow, RuleRow } from "./RuleRow.jsx";
+
 export function ActionSteps(p) {
   const replace = (i, v) =>
     p.change(p.steps.map((old, j) => (j === i ? v : old)));
   return (
     <fieldset class="actions">
-      <legend>Then do</legend>
+      <legend>Actions</legend>
       <For keyed={false} each={p.steps}>
         {(step, i) => {
           const initiallyOpen = i > 0 && !pathKey(step());
           return (
-            <details class="rule-row" name="rule-step" open={initiallyOpen}>
-              <summary>
-                <span class="step-number">{i + 1}</span>
-                {describePath(step(), p.options) || "Choose an action"}
-              </summary>
+            <RuleRow
+              initiallyOpen={initiallyOpen}
+              number={i + 1}
+              summary={describePath(step(), p.options) || "Choose an action"}
+              removeLabel={
+                (pathKey(step()) || p.steps.length > 1) && "Remove action"
+              }
+              onRemove={() => p.change(p.steps.filter((_, j) => j !== i))}
+            >
               <fieldset data-then-step="">
                 <Selector
                   label="Action"
@@ -72,28 +78,18 @@ export function ActionSteps(p) {
                     </div>
                   )}
                 </Show>
-                <Show when={pathKey(step()) || p.steps.length > 1}>
-                  <button
-                    type="button"
-                    onClick={() => p.change(p.steps.filter((_, j) => j !== i))}
-                  >
-                    Remove step
-                  </button>
-                </Show>
               </fieldset>
-            </details>
+            </RuleRow>
           );
         }}
       </For>
       <Show when={pathKey(p.steps.at(-1))}>
-        <button
-          class="add-row"
-          type="button"
+        <AddRow
           disabled={p.steps.length >= 8}
-          onClick={() => p.change([...p.steps, {}])}
+          onAdd={() => p.change([...p.steps, {}])}
         >
-          Add step
-        </button>
+          Add action
+        </AddRow>
       </Show>
     </fieldset>
   );

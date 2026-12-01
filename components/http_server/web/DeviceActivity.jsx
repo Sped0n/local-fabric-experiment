@@ -1,4 +1,4 @@
-import { For } from "solid-js";
+import { For, Show } from "solid-js";
 import { deviceActivity, devices } from "./connection.js";
 import { historyTime } from "./history.js";
 import { capabilityName, reading } from "./devices/capabilities.js";
@@ -21,16 +21,23 @@ export function DeviceActivity(p) {
           {(row) => {
             const device = () =>
               devices.find((d) => d.device_id === row.device);
+            const fallbackName = "Device #" + row.device;
             const property = capabilityName(row.cluster, row.property);
             return (
               <li title={row.cluster + "." + row.property}>
                 <div class="history-event">
                   <span>
-                    {p.deviceId
-                      ? property
-                      : (device()?.name ?? "Device #" + row.device) +
-                        " · " +
-                        property}
+                    <Show when={!p.deviceId}>
+                      <Show when={device()} fallback={fallbackName + " (removed)"}>
+                        {(d) => (
+                          <a href={"#devices/" + row.device}>
+                            {d().name || fallbackName}
+                          </a>
+                        )}
+                      </Show>
+                      {" · "}
+                    </Show>
+                    {property}
                   </span>
                   <strong>
                     {reading(row.cluster, row.property, {

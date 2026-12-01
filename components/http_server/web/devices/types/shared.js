@@ -16,7 +16,7 @@ export function powerButton(clusters) {
   const on = value(clusters, power)?.value;
   if (typeof on !== "boolean" || !clusters.on_off.actions?.set) return null;
   return {
-    label: on ? "On" : "Off",
+    label: "Power",
     pressed: on,
     cluster: "on_off",
     action: "set",

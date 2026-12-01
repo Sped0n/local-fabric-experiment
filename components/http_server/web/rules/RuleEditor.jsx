@@ -9,16 +9,9 @@ import {
 } from "../connection.js";
 import { Glyph } from "../Glyph.jsx";
 import { parameters } from "../fields.jsx";
-import {
-  describeTest,
-  Selector,
-  TestPredicate,
-  makeTest,
-  pathKey,
-  paths,
-} from "./PropertyFields.jsx";
-import { ClockFields, clockOption } from "./ClockFields.jsx";
-import { WhenFields } from "./WhenFields.jsx";
+import { describePath, pathKey, paths } from "./PropertyFields.jsx";
+import { WatchFields } from "./WatchFields.jsx";
+import { ConditionFields } from "./ConditionFields.jsx";
 import { savedRule } from "./compile.js";
 import { Traces } from "./Traces.jsx";
 import { ActionSteps } from "./ActionSteps.jsx";
@@ -80,17 +73,10 @@ export function RuleEditor(p) {
                       <span class="rule-list-name">
                         <strong>{row.title || "Untitled automation"}</strong>
                         <small>
-                          {row.editor
-                            ? describeTest(
-                                [row.editor.when].flat()[0],
-                                props(),
-                                !Array.isArray(row.editor.when),
-                              ) +
-                              (Array.isArray(row.editor.when) &&
-                              row.editor.when.length > 1
-                                ? " + " + (row.editor.when.length - 1) + " more"
-                                : "")
-                            : "Raw Lua"}
+                          {describePath([row.when].flat()[0], props())}
+                          {Array.isArray(row.when) && row.when.length > 1
+                            ? " + " + (row.when.length - 1) + " more"
+                            : ""}
                         </small>
                       </span>
                       <span
@@ -148,9 +134,11 @@ function Editor(p) {
       : {
           enabled: original.enabled,
           title: original.title,
-          ...(original.editor
+          when: original.when,
+          // Older editor forms embedded edge predicates in their watches. Keep their executable Lua intact.
+          ...(original.editor?.action && !original.editor.when
             ? { ...original.editor, mode: "visual" }
-            : { mode: "raw", when: original.when, source: original.source }),
+            : { mode: "raw", source: original.source }),
         },
   );
   const [busy, setBusy] = createSignal(false),
@@ -234,7 +222,7 @@ function Editor(p) {
       (Array.isArray(def.when) && !def.when.length) ||
       (def.mode === "visual" && !def.action)
     )
-      throw Error("Select a trigger and action");
+      throw Error("Select what to watch and an action");
     if (def.mode === "visual") {
       const items = steps().map((step, i) => {
         if (step.delay_s !== undefined) return step;
@@ -326,12 +314,11 @@ function Editor(p) {
             </label>
           </Show>
         </div>
-        <WhenFields
-          initialDevice={p.initialDevice}
+        <WatchFields
+          seedDevice={p.initialDevice}
           visual={draft().mode === "visual"}
           when={draft().when}
           options={props()}
-          select={(key) => selected(props(), key)}
           change={(v) => set("when", v)}
         />
         <Show when={draft().mode === "raw"}>
@@ -351,95 +338,11 @@ function Editor(p) {
           </label>
         </Show>
         <Show when={draft().mode === "visual"}>
-          <Show
-            when={draft().conditions?.length}
-            fallback={
-              <button
-                type="button"
-                class="add-row add-guard"
-                onClick={() => set("conditions", [{}])}
-              >
-                Add condition
-              </button>
-            }
-          >
-            <fieldset class="conditions">
-              <legend>Only if</legend>
-              <For keyed={false} each={draft().conditions}>
-                {(c, i) => {
-                  const update = (v) =>
-                    set(
-                      "conditions",
-                      draft().conditions.map((old, j) => (j === i ? v : old)),
-                    );
-                  const initiallyOpen = !pathKey(c());
-                  return (
-                    <details
-                      class="rule-row"
-                      name="rule-step"
-                      open={initiallyOpen}
-                    >
-                      <summary>
-                        {describeTest(c(), props()) || "Choose a condition"}
-                      </summary>
-                      <fieldset>
-                        <Selector
-                          required
-                          label={i === 0 ? "If input" : "And condition"}
-                          options={[clockOption, ...props()]}
-                          value={pathKey(c())}
-                          change={(k) =>
-                            update(
-                              k === "clock:minute"
-                                ? { clock: "minute", start: 1080, end: 1320 }
-                                : (makeTest(
-                                    props().find((v) => pathKey(v) === k),
-                                  ) ?? {}),
-                            )
-                          }
-                        />
-                        <Show
-                          when={c().clock}
-                          fallback={
-                            <TestPredicate
-                              options={props()}
-                              test={c()}
-                              change={update}
-                            />
-                          }
-                        >
-                          <ClockFields condition input={c()} change={update} />
-                        </Show>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            set(
-                              "conditions",
-                              draft().conditions.filter((_, j) => j !== i),
-                            )
-                          }
-                        >
-                          Remove condition
-                        </button>
-                      </fieldset>
-                    </details>
-                  );
-                }}
-              </For>
-              <button
-                class="add-row"
-                type="button"
-                disabled={(draft().conditions?.length ?? 0) >= 4}
-                onClick={() =>
-                  set("conditions", [...(draft().conditions ?? []), {}])
-                }
-              >
-                Add condition
-              </button>
-            </fieldset>
-          </Show>
-        </Show>
-        <Show when={draft().mode === "visual"}>
+          <ConditionFields
+            options={props()}
+            conditions={draft().conditions ?? []}
+            change={(v) => set("conditions", v)}
+          />
           <ActionSteps
             steps={steps()}
             options={stepOptions()}

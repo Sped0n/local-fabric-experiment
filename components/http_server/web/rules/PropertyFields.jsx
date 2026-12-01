@@ -135,32 +135,26 @@ function describePath(path, items) {
       capabilityName(path.cluster, path.property || path.name))
   );
 }
-function describeTest(test, items, edge = false) {
+function describeTest(test, items) {
   const title = describePath(test, items);
   if (!title || test?.clock || !test.op) return title;
   if (test.op === "true" || test.op === "false") {
     const positive = test.op === "true";
     if (test.cluster === "on_off")
-      return title + (edge ? " turns " : " is ") + (positive ? "on" : "off");
+      return title + (positive ? " is on" : " is off");
     if (test.cluster === "occupancy_sensing")
-      return (
-        title +
-        (edge ? " becomes " : " is ") +
-        (positive ? "occupied" : "unoccupied")
-      );
+      return title + (positive ? " is occupied" : " is unoccupied");
+    return title + " is " + test.op;
   }
-  if (test.op === "changes") return title + " changes";
-  if (test.op === "true" || test.op === "false")
-    return title + (edge ? " becomes " : " is ") + test.op;
   const meta = items.find((o) => pathKey(o) === pathKey(test))?.meta;
   const option = meta?.enum?.find((o) => (o?.value ?? o) === test.value);
   const op =
     {
-      ">": edge ? "crosses above" : "is above",
-      "<": edge ? "crosses below" : "is below",
+      ">": "is above",
+      "<": "is below",
       ">=": "is at least",
       "<=": "is at most",
-      "==": edge ? "becomes" : "is",
+      "==": "is",
       "!=": "is not",
     }[test.op] ?? test.op;
   return (
@@ -191,7 +185,7 @@ function makeTest(p, op) {
   if (!p) return undefined;
   const { label, meta, ...path } = p;
   const t = { ...path, type: meta.type, op: op ?? operators[meta.type][0] };
-  if (t.op !== "changes" && t.type !== "boolean") {
+  if (t.type !== "boolean") {
     const first = choices(meta)[0];
     t.value =
       t.type === "enum"
@@ -205,25 +199,12 @@ function makeTest(p, op) {
 function TestPredicate(p) {
   const selected = () => p.options.find((v) => pathKey(v) === pathKey(p.test)),
     meta = () => selected()?.meta;
-  const labels = () =>
-    p.trigger
-      ? {
-          true: "becomes true",
-          false: "becomes false",
-          "==": "becomes equal to",
-          "!=": "becomes different from",
-          ">": "crosses above",
-          "<": "crosses below",
-          ">=": "reaches or exceeds",
-          "<=": "reaches or falls below",
-          changes: "changes",
-        }
-      : {
-          true: "is true",
-          false: "is false",
-          "==": "is equal to",
-          "!=": "is not equal to",
-        };
+  const labels = {
+    true: "is true",
+    false: "is false",
+    "==": "is equal to",
+    "!=": "is not equal to",
+  };
   return (
     <>
       <Show when={meta()}>
@@ -235,21 +216,16 @@ function TestPredicate(p) {
               p.change(makeTest(selected(), e.currentTarget.value))
             }
           >
-            <For
-              each={[
-                ...operators[meta().type],
-                ...(p.trigger ? ["changes"] : []),
-              ]}
-            >
+            <For each={operators[meta().type]}>
               {(op) => (
                 <option value={op} selected={p.test.op === op}>
-                  {labels()[op] ?? op}
+                  {labels[op] ?? op}
                 </option>
               )}
             </For>
           </select>
         </label>
-        <Show when={p.test.op !== "changes" && meta().type !== "boolean"}>
+        <Show when={meta().type !== "boolean"}>
           <label>
             Value {meta().unit}
             <Show

@@ -363,13 +363,14 @@ try {
         .map(([ep]) => [id, ep, cluster, prop].join("/")),
     )[0];
   await editRule(
-    `if(field('Title').value!=='Browser visual relay')throw Error('draft lost on navigation');const trigger=field('When input');const when=trigger.closest('fieldset');
-    if(f.querySelector('.conditions details'))throw Error('empty condition has an editor');
+    `if(field('Title').value!=='Browser visual relay')throw Error('draft lost on navigation');const source=field('Source');await change(source,arguments[0]+'/2/boolean_state/state');
+    if(field('Operator',source.closest('fieldset')))throw Error('watch should not have a predicate');
+    await click(button('Add condition'));const condition=field('Condition'),row=condition.closest('fieldset');
     const lux=arguments[2],enumMode=arguments[3];
-    if(lux&&enumMode){await change(trigger,lux);const num=when.querySelector('input[type=number]');if(num.step!=='1'||num.min!=='0')throw Error('wrong lux schema');await change(trigger,enumMode);if(when.querySelector('input')||![...when.querySelectorAll('option')].some(o=>o.textContent==='Cleaning'&&o.value==='1'))throw Error('missing numeric enum choices');}
-    await change(trigger,arguments[0]+'/2/boolean_state/state');if(when.querySelector('input'))throw Error('boolean must not have an operand');
-    await click(button('Add condition'));await change(field('If input'),arguments[1]+'/1/on_off/on');await change(field('Operator',field('If input').closest('fieldset')),'false');
-    await click(button('Add condition'));await change(field('And condition'),arguments[1]+'/1/level_control/level_percent');const row=field('And condition').closest('fieldset');await change(field('Operator',row),'>=');await change(row.querySelector('input'),'0','input');
+    if(lux&&enumMode){await change(condition,lux);const num=row.querySelector('input[type=number]');if(num.step!=='1'||num.min!=='0')throw Error('wrong lux schema');await change(condition,enumMode);if(row.querySelector('input')||![...row.querySelectorAll('option')].some(o=>o.textContent==='Cleaning'&&o.value==='1'))throw Error('missing numeric enum choices');}
+    await change(condition,arguments[0]+'/2/boolean_state/state');
+    const add=async path=>{await click(button('Add condition'));const row=[...f.querySelectorAll('.conditions .rule-row fieldset')].at(-1);await change(field('And condition',row),path);return row};
+    await change(field('Operator',await add(arguments[1]+'/1/on_off/on')),'false');const level=await add(arguments[1]+'/1/level_control/level_percent');await change(field('Operator',level),'>=');await change(level.querySelector('input'),'0','input');
     await change(field('Action'),arguments[1]+'/1/on_off/set');await change(f.elements.on,'true','input');f.requestSubmit();`,
     sensor,
     light,
@@ -379,10 +380,9 @@ try {
   await until(async () => Boolean(await slotRule()), "visual rule saved");
   installed = true;
   const saved = await slotRule();
-  assert.equal(saved.editor.when.op, "true");
   assert.deepEqual(
     saved.editor.conditions.map((c) => c.op),
-    ["false", ">="],
+    ["true", "false", ">="],
   );
   assert.equal(saved.editor.action.arguments.on, true);
   assert.equal(saved.when.property, "state");
@@ -413,7 +413,7 @@ try {
   const source = `if event.current or not matter.get_property(${light}, 1, "on_off", "on") then return end
     matter.invoke_action(${light}, 1, "on_off", "set", {on=false})`;
   await editRule(
-    `await change(field('When input'),arguments[1]+'/2/boolean_state/state');await change(f.querySelector('textarea'),arguments[0],'input');f.requestSubmit();`,
+    `await change(field('Watched input'),arguments[1]+'/2/boolean_state/state');await change(f.querySelector('textarea'),arguments[0],'input');f.requestSubmit();`,
     source,
     sensor,
   );
@@ -441,9 +441,10 @@ try {
   await until(() => reading(false), "raw Lua turned off light");
   await cmd("/window", { handle: first });
   await editRule(
-    `await mode('visual',true);await change(field('When input'),arguments[0]+'/2/boolean_state/state');await click(button('Add input'));await change(field('And input'),'clock:minute');if(field('Schedule').value!=='at')throw Error('expected At');await change(field('Schedule'),'during');
+    `await mode('visual',true);await change(field('Source'),arguments[0]+'/2/boolean_state/state');await click(button('Add watch'));await change(field('Source',[...f.querySelectorAll('.watches .rule-row')].at(-1)),'clock:minute');if(field('Schedule'))throw Error('schedule in Watch');
+  await click(button('Add condition'));await change(field('Condition'),arguments[0]+'/2/boolean_state/state');await click(button('Add condition'));await change(field('And condition'),'clock:minute');
   await change(field('From'),'00:00','input');await change(field('Until'),'00:00','input');const target=arguments[1]+'/1/on_off/set';await change(field('Action'),target);await change(f.querySelector('[data-then-step]').elements.on,'true','input');
-  const append=async key=>{await click(button('Add step'));const row=[...f.querySelectorAll('[data-then-step]')].at(-1);await change(field('Action',row),key);return row;};await append('delay');await change((await append(target)).elements.on,'false','input');const note=await append('local:demo.enqueue_note');if(!note.textContent.includes('Queue a text note'))throw Error('missing action description');await change(note.elements.text,'browser-hook-e2e','input');f.requestSubmit();`,
+  const append=async key=>{await click(button('Add action'));const row=[...f.querySelectorAll('[data-then-step]')].at(-1);await change(field('Action',row),key);return row;};await append('delay');await change((await append(target)).elements.on,'false','input');const note=await append('local:demo.enqueue_note');if(!note.textContent.includes('Queue a text note'))throw Error('missing action description');await change(note.elements.text,'browser-hook-e2e','input');f.requestSubmit();`,
     sensor,
     light,
   );
@@ -453,8 +454,7 @@ try {
   );
   const compound = await slotRule();
   assert.deepEqual(compound.when[1], { name: "clock", clock: "minute" });
-  assert.deepEqual(compound.editor.when[1], {
-    name: "clock",
+  assert.deepEqual(compound.editor.conditions[1], {
     clock: "minute",
     start: 0,
     end: 1440,
@@ -466,7 +466,6 @@ try {
     [true, 1, false, "browser-hook-e2e"],
   );
   assert.equal(compound.editor.action[3].native, "demo.enqueue_note");
-  assert.match(compound.source, /ready\(event.previous\)/);
   await js(
     "document.querySelector('.advanced summary').click(); document.querySelector('.advanced a').click()",
   );
@@ -523,21 +522,20 @@ try {
   );
   await editRule(
     `await change(field('Schedule'),'at');await change(field('Time'),'18:00','input');for(const day of ['Mon','Thu','Fri','Sat','Sun'])await click(button(day));
-  const days=[...f.querySelectorAll('.when .days button')];if(days.map(b=>b.getAttribute('aria-pressed')).join(',')!=='false,true,true,false,false,false,false')throw Error('weekday toggle states do not match Tue/Wed');
+  const days=[...f.querySelectorAll('.conditions .days button')];if(days.map(b=>b.getAttribute('aria-pressed')).join(',')!=='false,true,true,false,false,false,false')throw Error('weekday toggle states do not match Tue/Wed');
   if(getComputedStyle(button('Tue')).backgroundColor===getComputedStyle(button('Mon')).backgroundColor)throw Error('selected weekday not visibly distinguished');f.requestSubmit();`,
   );
   await until(
-    async () => (await slotRule())?.editor?.when?.[1]?.at === 1080,
+    async () => (await slotRule())?.editor?.conditions?.[1]?.at === 1080,
     "At rule saved",
   );
-  assert.deepEqual((await slotRule()).editor.when[1], {
-    name: "clock",
+  assert.deepEqual((await slotRule()).editor.conditions[1], {
     clock: "minute",
     at: 1080,
     weekdays: [2, 3],
   });
   await editRule(
-    `await mode('raw',true);await change(field('When input'),'clock:minute');await change(field('Lua input name'),'now','input');await change(f.querySelector('textarea'),'return event.current.now.minute','input');f.requestSubmit();`,
+    `await mode('raw',true);await change(field('Watched input'),'clock:minute');await change(field('Name in Lua'),'now','input');await change(f.querySelector('textarea'),'return event.current.now.minute','input');f.requestSubmit();`,
   );
   await until(
     async () =>

@@ -93,8 +93,30 @@ try {
   await until(
     `return document.querySelector('a[href="#automation"]') && document.querySelector('.device-card')`,
   );
+  await route("activity", "#activity-feed");
+  await until("return !document.querySelector('#activity-feed li')?.textContent.includes('Loading…')");
+  const activityTarget = await js(`
+    const paired = new Set([...document.querySelectorAll('.device-link')].map(a => a.hash));
+    for (const row of document.querySelectorAll('#activity-feed li:has(small)')) {
+      const id = row.querySelector('small').textContent.split('/')[0].slice(1);
+      const hash = '#devices/' + id, link = row.querySelector('a');
+      if (paired.has(hash) ? link?.hash !== hash : link || !row.textContent.includes('Device #' + id + ' (removed)'))
+        throw Error('Incorrect activity link for device #' + id);
+    }
+    const first = document.querySelector('#activity-feed a');
+    if (first) { first.click(); return first.hash; }
+  `);
+  if (activityTarget) {
+    await until("return !!document.querySelector('.device-detail h1')");
+    assert.equal(await js("return location.hash"), activityTarget);
+    assert.match(
+      await js("return document.querySelector('.device-detail header p').textContent"),
+      new RegExp("^#" + activityTarget.split("/")[1] + " ·"),
+    );
+  }
   for (const [size, width, height] of [
     ["desktop", 1440, 900],
+    ["compact-desktop", 1200, 820],
     ["mobile", 390, 820],
   ]) {
     await bidi("browsingContext.setViewport", {
@@ -102,12 +124,17 @@ try {
       viewport: { width, height },
     });
     await until(`return innerWidth===${width}`);
-    await route("status", ".system-status");
-    await until(
-      "return document.querySelector('.system-status .heap-stat span')?.textContent.includes('free')",
-    );
-    await shot(size + "-system");
+    if (size !== "compact-desktop") {
+      await route("status", ".system-status");
+      await until(
+        "return document.querySelector('.system-status .heap-stat span')?.textContent.includes('free')",
+      );
+      await shot(size + "-system");
+    }
     await route("devices", ".device-card");
+    await until(
+      "return !!document.querySelector('.device-card button:not(:disabled)')",
+    );
     await shot(size + "-devices");
     assert(
       await js(
@@ -116,14 +143,27 @@ try {
       "tile exceeded one quick control",
     );
     const grid = await js(
-      `return [...document.querySelectorAll('.device-card')].map(e=>{const r=e.getBoundingClientRect();return [Math.round(r.top),Math.round(r.height),e.scrollWidth-e.clientWidth]})`,
+      `return [...document.querySelectorAll('.device-card')].map(e=>{
+        const box=e.getBoundingClientRect();
+        const action=e.querySelector('button,.tile-chevron').getBoundingClientRect();
+        const status=e.querySelector('.tile-status').getBoundingClientRect();
+        const face=e.querySelector('.tile-action span,.tile-chevron svg').getBoundingClientRect();
+        return {width:box.width,height:box.height,slot:action.width,inset:box.right-face.right,
+          fits:e.scrollWidth<=e.clientWidth+1 && status.right<=action.left+1};
+      })`,
     );
-    const rows = new Map();
-    for (const [top, h, overflow] of grid) {
-      assert(overflow <= 1, "clipped device card");
-      if (rows.has(top)) assert(Math.abs(rows.get(top) - h) <= 1, "uneven row");
-      rows.set(top, h);
+    for (const card of grid) {
+      assert(card.fits, "clipped card or connectivity label");
+      for (const dimension of ["width", "height", "slot", "inset"])
+        assert(
+          Math.abs(card[dimension] - grid[0][dimension]) <= 1,
+          "inconsistent card " + dimension + " across device groups",
+        );
     }
+    console.log(
+      `${size}: ${width}×${height}, ${grid.length} uniform device cards`,
+    );
+    if (size === "compact-desktop") continue;
     const device = await js(
       "return (document.querySelector('.tile-icon[data-kind=light]')?.closest('.device-card')??document.querySelector('.device-card')).querySelector('a').hash",
     );
@@ -152,17 +192,43 @@ try {
       "const f=document.querySelector('.editor form');const input=f.querySelector('.title-input input');input.value='Layout preview';input.dispatchEvent(new Event('input',{bubbles:true})); f.reportValidity()",
     );
     await until(
-      "return document.querySelector('.when select')?.checkVisibility()",
+      "return document.querySelector('.watches select')?.checkVisibility()",
     );
-    await shot(size + "-trigger");
+    await shot(size + "-watch");
     assert(
       await js(
         "const main=document.querySelector('main');return main.scrollWidth<=main.clientWidth && [...document.querySelectorAll('.rule-row[open] select')].every(e=>e.getBoundingClientRect().right<=innerWidth)",
       ),
       "editor overflow",
     );
-    console.log(
-      `${size}: ${width}×${height}, ${grid.length} tiles, ${rows.size} aligned rows`,
+    const sections = () =>
+      js(
+        "return [...document.querySelectorAll('.editor form > fieldset > legend')].map(e=>e.textContent)",
+      );
+    assert.deepEqual(await sections(), ["Watch", "Only if", "Actions"]);
+    await js("document.querySelector('.conditions .add-row').click()");
+    await until(
+      "return !!document.querySelector('.conditions .rule-row[open]')",
+    );
+    await js(
+      "const s=document.querySelector('.conditions details[open] select');s.value='clock';s.dispatchEvent(new Event('change',{bubbles:true}))",
+    );
+    await until(
+      "return document.querySelector('.conditions .rule-row[open] summary')?.textContent.includes('Local clock')",
+    );
+    await js(
+      "document.querySelector('.conditions details[open] summary').click()",
+    );
+    await shot(size + "-condition");
+    const remove = await js(
+      "return document.querySelector('.conditions button[aria-label=\"Remove condition\"]')",
+    );
+    // Activate the collapsed row's button by keyboard, not its disclosure control.
+    await cmd("/element/" + Object.values(remove)[0] + "/value", {
+      text: "\uE007",
+    });
+    await until(
+      "return !document.querySelector('.conditions details') && document.querySelector('.conditions legend')?.checkVisibility() && document.activeElement===document.querySelector('.conditions .add-row')",
     );
   }
 } finally {

@@ -384,7 +384,7 @@
   }
   .device-grid {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 17.25rem), 1fr));
     gap: 0.75rem;
   }
   .primary-link {
@@ -435,48 +435,64 @@
     border-radius: 100px;
     padding: 0 0.45rem;
   }
-  .device-grid {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17.25rem), 1fr));
-    align-items: stretch;
-  }
   .device-card {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: 2.2rem minmax(0, 1fr) 3.75rem;
+    align-items: center;
+    gap: 0.6rem;
     min-width: 0;
     padding: 0.65rem 0.8rem;
-    justify-content: center;
     border: 1px solid var(--line);
     border-radius: 10px;
     background: var(--surface);
-    overflow-wrap: anywhere;
-  }
-  .tile-line {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 0.5rem;
-  }
-  .tile-line .device-link {
-    grid-template-columns: auto minmax(0, 1fr);
-    min-height: 2.75rem;
-  }
-  .tile-line button,
-  .tile-details {
-    min-height: 2.4rem;
-    padding: 0.3rem 0.65rem;
-  }
-  .tile-details {
-    display: grid;
-    place-items: center;
-    color: var(--dim);
   }
   .device-link,
   .rule-list a {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
-    gap: 0.7rem;
     text-decoration: none;
+  }
+  .device-link {
+    grid-column: span 2;
+    grid-template-columns: subgrid;
+    min-height: 2.75rem;
+  }
+  .device-link:only-child {
+    grid-column: 1 / -1;
+  }
+  .tile-action,
+  .tile-chevron {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    min-height: 2.75rem;
+  }
+  .tile-action {
+    background: transparent;
+    border: 0;
+    padding: 0;
+  }
+  .tile-action span {
+    padding: 0.1rem 0.4rem;
+    border: 1px solid var(--strong);
+    border-radius: 6px;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+  }
+  .tile-action[aria-pressed="true"] span {
+    color: #9de5b9;
+    background: #243c32;
+  }
+  .tile-action:hover:not(:disabled) span {
+    border-color: var(--dim);
+  }
+  .tile-chevron svg {
+    width: 1rem;
+    color: var(--dim);
+  }
+  .rule-list a {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0.7rem;
   }
   .tile-icon,
   .rule-icon {
@@ -502,13 +518,25 @@
     display: flex;
     flex-direction: column;
   }
+  .tile-name {
+    min-width: 0;
+  }
+  .tile-name strong,
+  .tile-reading {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
   .tile-meta {
     display: flex;
-    flex-wrap: wrap;
     align-items: baseline;
-    gap: 0 0.55rem;
+    gap: 0.35rem;
+  }
+  .tile-reading::before {
+    content: "· ";
   }
   .tile-status {
+    flex: none;
     white-space: nowrap;
     font-weight: 600;
   }
@@ -522,7 +550,6 @@
   .rule-list-name small {
     font-size: 0.76rem;
   }
-  .device-link > svg,
   .rule-list a > svg {
     width: 1rem;
     color: var(--dim);
@@ -628,38 +655,22 @@
     gap: 0.5rem;
     align-items: center;
   }
-  .add-guard {
-    display: block;
-    margin: -0.45rem 0 0.3rem 7.25rem;
-  }
-  @media (max-width: 639.98px) {
-    .add-guard {
-      margin-left: 4.6rem;
-    }
-  }
   .danger {
     color: #ffa9a3;
   }
-  .power {
+  .device-detail .power {
     border-radius: 99px;
     min-width: 3.5rem;
   }
-  .power[aria-pressed="true"] {
+  .device-detail .power[aria-pressed="true"] {
     background: #243c32;
     border-color: #375546;
     color: #9de5b9;
   }
   .device-tools {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    flex-wrap: wrap;
-  }
-  .device-tools {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.75rem;
+    display: grid;
+    justify-items: start;
+    gap: 1rem;
     margin: 1rem 0;
   }
   .device-card output:not(:empty),
@@ -692,9 +703,6 @@
     border: 1px solid var(--line);
     border-radius: 10px;
     padding: 1rem;
-  }
-  .detail-columns .device-tools {
-    margin-bottom: 0;
   }
   .action-link {
     text-decoration: none;
@@ -844,11 +852,38 @@
     display: block;
     line-height: 1.5;
   }
+  .rule-entry {
+    position: relative;
+    margin: 0 0 0.35rem;
+  }
+  .rule-entry:has(.remove-row) summary {
+    padding-inline-end: 3.25rem;
+  }
+  .remove-row {
+    position: absolute;
+    inset-block-start: 1px;
+    inset-inline-end: 1px;
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    color: var(--dim);
+  }
+  .remove-row svg {
+    width: 1rem;
+  }
   .rule-row {
     border: 1px solid var(--line);
     border-radius: 9px;
     background: var(--surface);
-    margin: 0 0 0.35rem;
+  }
+  .rule-summary {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .rule-row summary {
     display: flex;
@@ -858,6 +893,7 @@
     color: var(--ink);
     font-size: 0.9rem;
     font-weight: 500;
+    min-height: 2.75rem;
     padding: 0.56rem 0.75rem;
     cursor: pointer;
   }
@@ -971,9 +1007,6 @@
   .days button {
     @apply min-w-9 px-1;
   }
-  .when small {
-    margin-left: 0.6rem;
-  }
   @media (max-width: 1023.98px) {
     .sidebar,
     .board {
@@ -994,6 +1027,10 @@
     }
     .editor form > fieldset {
       padding-left: 4.6rem;
+    }
+    .device-tools form,
+    .device-tools label {
+      width: 100%;
     }
     .device-grid,
     .detail-columns {
