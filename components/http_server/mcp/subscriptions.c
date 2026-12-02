@@ -35,9 +35,11 @@ void fabric_http_status_changed(void)
     changed(1u << MCP_STATUS);
 }
 #if CONFIG_FABRIC_AUTOMATION
-static void rules_changed(bool trace)
+static void rules_changed(fabric_automation_view_t view)
 {
-    changed(1u << (trace ? MCP_RUNS : MCP_RULES));
+    changed(1u << (view == FABRIC_AUTOMATION_WEATHER    ? MCP_WEATHER
+                       : view == FABRIC_AUTOMATION_RUNS ? MCP_RUNS
+                                                        : MCP_RULES));
 }
 #endif
 static void devices_changed(void *ctx, unsigned views, uint32_t devices)

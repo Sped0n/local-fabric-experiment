@@ -12,6 +12,7 @@ const fail = (msg) => {
   throw Error(msg);
 };
 function sameSource(a, b) {
+  if (a.weather || b.weather) return a.weather === b.weather;
   if (a.clock || b.clock) return a.clock === b.clock;
   return (
     a.device === b.device &&
@@ -148,81 +149,124 @@ function step(s, actions) {
         ) +
         ")";
 }
-function compileVisual(when, editor, properties, actions) {
-  const watches = when ? list(when) : [],
-    named = Array.isArray(when),
-    lines = [];
-  if (!watches.length || watches.length > 4) fail("Select 1–4 watch sources");
-  for (const [i, w] of watches.entries()) {
-    if (
-      w.clock
-        ? w.clock !== "minute" || !named
-        : !properties.some((p) => sameSource(w, p))
-    )
-      fail("Unknown watch source");
-    if (
-      named &&
-      (typeof w.name !== "string" ||
-        !/^[A-Za-z_][A-Za-z0-9_]{0,22}$/.test(w.name))
-    )
-      fail("Invalid watch name");
-    if (
-      watches
-        .slice(0, i)
-        .some((p) => sameSource(w, p) || (named && p.name === w.name))
-    )
-      fail("Duplicate watch source or name");
+function source(p) {
+  if (p.clock) return { clock: p.clock };
+  if (p.weather) return { weather: p.weather };
+  const { device, endpoint, cluster, property } = p;
+  return { device, endpoint, cluster, property };
+}
+function compileVisual(rule, editor, properties, actions) {
+  const { triggers, conditions = [], otherwise = [] } = editor;
+  if (!Array.isArray(triggers) || !triggers.length || triggers.length > 4)
+    fail("Select 1–4 triggers");
+  if (conditions.length > 4 || otherwise.length > 8)
+    fail("Too many conditions or actions");
+  const watches = [],
+    lines = ["local c,p=event.current,event.previous"],
+    matches = [];
+  for (const [i, t] of triggers.entries()) {
+    if (t.clock !== "minute" && !properties.some((x) => sameSource(t, x)))
+      fail("Unknown trigger source");
+    let watch = watches.find((w) => sameSource(w, t));
+    if (!watch) {
+      watch = { ...source(t), name: "t" + (watches.length + 1) };
+      watches.push(watch);
+    }
+    const before = "p." + watch.name,
+      after = "c." + watch.name;
+    // The engine supplies a previous value only for a real change within one baseline.
+    let match = before + "~=nil";
+    if (t.op !== "changes") {
+      const fn = "test" + i;
+      lines.push(
+        "local function " + fn + "(v) return " + test(t, properties) + " end",
+      );
+      match +=
+        " and not " + fn + "(" + before + ") and " + fn + "(" + after + ")";
+    }
+    matches.push("(" + match + ")");
   }
-  if ((editor.conditions?.length ?? 0) > 4) fail("At most four conditions");
-  for (const p of editor.conditions ?? []) {
-    // Use the engine's captured value for watched sources, including the minute that woke the rule.
-    const watched = watches.find((w) => sameSource(w, p));
-    const read = watched
-      ? named
-        ? "event.current[" + quote(watched.name) + "]"
-        : "event.current"
+  lines.push("if not (" + matches.join(" or ") + ") then return end");
+  rule.when = watches;
+  rule.independent = true;
+  const any = editor.conditionMode === "any";
+  const unavailable = 'return automation.skip("Condition unavailable")';
+  if (any) lines.push("local pass,missing=false,false", "repeat");
+  else if (otherwise.length) lines.push("local pass=true");
+  for (const p of conditions) {
+    const w = watches.find((t) => sameSource(t, p));
+    const read = w
+      ? "c." + w.name
       : p.clock
         ? "automation.local_time()"
-        : "matter.get_property(" +
-          [p.device, p.endpoint, quote(p.cluster), quote(p.property)].join(
-            ",",
+        : p.weather
+          ? "automation.weather(" + quote(p.weather) + ")"
+          : "matter.get_property(" +
+            [p.device, p.endpoint, quote(p.cluster), quote(p.property)].join(
+              ",",
+            ) +
+            ")";
+    const predicate = test(p, properties);
+    lines.push("local v=" + read);
+    if (any) {
+      lines.push(
+        "if v==nil then missing=true elseif " +
+          predicate +
+          " then pass=true break end",
+      );
+      continue;
+    }
+    lines.push("if v==nil then " + unavailable + " end");
+    if (otherwise.length) lines.push("pass=pass and (" + predicate + ")");
+    else
+      lines.push(
+        "if not (" +
+          predicate +
+          ") then return automation.skip(" +
+          quote(
+            p.weather ??
+              (p.clock
+                ? "Outside selected local schedule"
+                : p.cluster + "." + p.property),
           ) +
-          ")";
-    const label = p.clock
-      ? "Outside selected local schedule"
-      : "#" +
-        p.device +
-        "/" +
-        p.endpoint +
-        " " +
-        p.cluster +
-        "." +
-        p.property +
-        " " +
-        p.op +
-        (p.value === undefined ? "" : " " + p.value);
-    lines.push(
-      "local v=" + read,
-      "if not (" +
-        test(p, properties) +
-        ") then return automation.skip(" +
-        quote(label) +
-        (p.clock ? "" : ", v") +
-        ") end",
-    );
+          ",v) end",
+      );
+  }
+  if (any) {
+    // A match breaks out before the missing-value check. Only all-known misses can run Otherwise.
+    lines.push("if missing then " + unavailable + " end", "until true");
+    if (!otherwise.length)
+      lines.push(
+        'if not pass then return automation.skip("No condition matched") end',
+      );
   }
   const steps = list(editor.action);
-  if (!steps.length || steps.length > 8) fail("Select 1–8 actions");
+  if (!editor.action || !steps.length || steps.length > 8)
+    fail("Select 1–8 actions");
+  if (otherwise.length) lines.push("if pass then");
   lines.push(...steps.map((s) => step(s, actions)));
+  if (otherwise.length) {
+    if (!conditions.length) fail("Otherwise needs a condition");
+    lines.push("else", ...otherwise.map((s) => step(s, actions)), "end");
+  }
   return lines.join("\n");
 }
 export function savedRule(draft, properties, actions) {
-  const rule = { enabled: draft.enabled, title: draft.title, when: draft.when };
-  if (draft.mode === "raw") rule.source = draft.source;
-  else {
-    const editor = { action: draft.action };
+  const rule = { enabled: draft.enabled, title: draft.title };
+  if (draft.mode === "raw") {
+    rule.when = draft.when;
+    rule.source = draft.source;
+    if (draft.independent || [draft.when].flat().some((w) => w?.weather))
+      rule.independent = true;
+  } else {
+    const editor = { triggers: draft.triggers, action: draft.action };
+    const mode = draft.conditionMode ?? "all";
+    if (mode !== "all" && mode !== "any") fail("Unknown condition mode");
     if (draft.conditions?.length) editor.conditions = draft.conditions;
-    rule.source = compileVisual(rule.when, editor, properties, actions);
+    if (draft.conditions?.length > 1 && mode === "any")
+      editor.conditionMode = mode;
+    if (draft.otherwise?.length) editor.otherwise = draft.otherwise;
+    rule.source = compileVisual(rule, editor, properties, actions);
     rule.editor = editor;
   }
   if (new TextEncoder().encode(JSON.stringify(rule)).length > 3072)

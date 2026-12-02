@@ -852,6 +852,9 @@
     display: block;
     line-height: 1.5;
   }
+  .conditions > select {
+    margin-bottom: 0.5rem;
+  }
   .rule-entry {
     position: relative;
     margin: 0 0 0.35rem;

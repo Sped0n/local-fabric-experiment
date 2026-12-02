@@ -363,8 +363,8 @@ try {
         .map(([ep]) => [id, ep, cluster, prop].join("/")),
     )[0];
   await editRule(
-    `if(field('Title').value!=='Browser visual relay')throw Error('draft lost on navigation');const source=field('Source');await change(source,arguments[0]+'/2/boolean_state/state');
-    if(field('Operator',source.closest('fieldset')))throw Error('watch should not have a predicate');
+    `if(field('Title').value!=='Browser visual relay')throw Error('draft lost on navigation');const source=field('Trigger');await change(source,arguments[0]+'/2/boolean_state/state');
+    if(field('Operator',source.closest('fieldset')).value!=='changes')throw Error('wrong trigger default');
     await click(button('Add condition'));const condition=field('Condition'),row=condition.closest('fieldset');
     const lux=arguments[2],enumMode=arguments[3];
     if(lux&&enumMode){await change(condition,lux);const num=row.querySelector('input[type=number]');if(num.step!=='1'||num.min!=='0')throw Error('wrong lux schema');await change(condition,enumMode);if(row.querySelector('input')||![...row.querySelectorAll('option')].some(o=>o.textContent==='Cleaning'&&o.value==='1'))throw Error('missing numeric enum choices');}
@@ -385,7 +385,7 @@ try {
     ["true", "false", ">="],
   );
   assert.equal(saved.editor.action.arguments.on, true);
-  assert.equal(saved.when.property, "state");
+  assert.equal(saved.when[0].property, "state");
   assert.match(saved.source, /matter\.invoke_action/);
   // An invalid source cannot replace a valid rule; the board compiles, but never executes on save.
   await assert.rejects(
@@ -441,7 +441,7 @@ try {
   await until(() => reading(false), "raw Lua turned off light");
   await cmd("/window", { handle: first });
   await editRule(
-    `await mode('visual',true);await change(field('Source'),arguments[0]+'/2/boolean_state/state');await click(button('Add watch'));await change(field('Source',[...f.querySelectorAll('.watches .rule-row')].at(-1)),'clock:minute');if(field('Schedule'))throw Error('schedule in Watch');
+    `await mode('visual',true);await change(field('Trigger'),arguments[0]+'/2/boolean_state/state');await click(button('Add trigger'));await change(field('Or trigger'),'clock:minute');
   await click(button('Add condition'));await change(field('Condition'),arguments[0]+'/2/boolean_state/state');await click(button('Add condition'));await change(field('And condition'),'clock:minute');
   await change(field('From'),'00:00','input');await change(field('Until'),'00:00','input');const target=arguments[1]+'/1/on_off/set';await change(field('Action'),target);await change(f.querySelector('[data-then-step]').elements.on,'true','input');
   const append=async key=>{await click(button('Add action'));const row=[...f.querySelectorAll('[data-then-step]')].at(-1);await change(field('Action',row),key);return row;};await append('delay');await change((await append(target)).elements.on,'false','input');const note=await append('local:demo.enqueue_note');if(!note.textContent.includes('Queue a text note'))throw Error('missing action description');await change(note.elements.text,'browser-hook-e2e','input');f.requestSubmit();`,
@@ -453,7 +453,7 @@ try {
     "compound visual rule saved",
   );
   const compound = await slotRule();
-  assert.deepEqual(compound.when[1], { name: "clock", clock: "minute" });
+  assert.deepEqual(compound.when[1], { name: "t2", clock: "minute" });
   assert.deepEqual(compound.editor.conditions[1], {
     clock: "minute",
     start: 0,
@@ -521,9 +521,9 @@ try {
     "return from run history",
   );
   await editRule(
-    `await change(field('Schedule'),'at');await change(field('Time'),'18:00','input');for(const day of ['Mon','Thu','Fri','Sat','Sun'])await click(button(day));
+    `const c=f.querySelector('.conditions');await change(field('Schedule',c),'at');await change(field('Time',c),'18:00','input');for(const day of ['Mon','Thu','Fri','Sat','Sun'])await click(button(day,c));
   const days=[...f.querySelectorAll('.conditions .days button')];if(days.map(b=>b.getAttribute('aria-pressed')).join(',')!=='false,true,true,false,false,false,false')throw Error('weekday toggle states do not match Tue/Wed');
-  if(getComputedStyle(button('Tue')).backgroundColor===getComputedStyle(button('Mon')).backgroundColor)throw Error('selected weekday not visibly distinguished');f.requestSubmit();`,
+  if(getComputedStyle(button('Tue',c)).backgroundColor===getComputedStyle(button('Mon',c)).backgroundColor)throw Error('selected weekday not visibly distinguished');f.requestSubmit();`,
   );
   await until(
     async () => (await slotRule())?.editor?.conditions?.[1]?.at === 1080,

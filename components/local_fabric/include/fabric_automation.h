@@ -38,10 +38,15 @@ esp_err_t fabric_automation_list(fabric_automation_t service, char **owned_json)
 esp_err_t fabric_automation_list_actions(fabric_automation_t service, char **owned_json);
 /** Zero returns the trace index; a run ID returns one retained, finished trace. Caller frees JSON. */
 esp_err_t fabric_automation_runs(fabric_automation_t service, uint32_t id, char **owned_json);
-// After system wall time is synchronized, allow local_time() in subsequent handlers.
-void fabric_automation_clock_synchronized(fabric_automation_t service);
+// Start local clock ticks after SNTP sync; the application supplies the timezone and server.
+esp_err_t fabric_automation_start_clock(fabric_automation_t service, const char *timezone, const char *server);
+esp_err_t fabric_automation_weather_json(fabric_automation_t service, char **owned_json);
+// NULL name clears the location.
+esp_err_t fabric_automation_set_location(fabric_automation_t service, const char *name, double latitude,
+                                         double longitude);
+typedef enum { FABRIC_AUTOMATION_RULES, FABRIC_AUTOMATION_RUNS, FABRIC_AUTOMATION_WEATHER } fabric_automation_view_t;
 /** Optional nonblocking invalidation callback, installed by the configuration owner. */
-void fabric_automation_set_changed_handler(fabric_automation_t service, void (*changed)(bool trace));
+void fabric_automation_set_changed_handler(fabric_automation_t service, void (*changed)(fabric_automation_view_t view));
 void fabric_automation_close(fabric_automation_t service);
 #ifdef __cplusplus
 }

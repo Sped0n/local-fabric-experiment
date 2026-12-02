@@ -7,7 +7,6 @@
 #include "fabric_http.h"
 #include "json_memory.h"
 #include "nvs_flash.h"
-#include "rule_clock.h"
 #include <string.h>
 
 // rc0.2 reads these IDF buffers as C strings. Require space for both terminators.
@@ -43,10 +42,11 @@ void app_main(void)
     ESP_ERROR_CHECK(fabric_core_create(&config, &core));
     ESP_ERROR_CHECK(fabric_manager_create(core, &manager));
     ESP_ERROR_CHECK(fabric_core_start(core));
+
     fabric_automation_t automation = NULL;
 #if CONFIG_FABRIC_AUTOMATION
     ESP_ERROR_CHECK(demo_start_automation(manager, &automation));
-    esp_err_t clock_err = demo_start_rule_clock(automation);
+    esp_err_t clock_err = fabric_automation_start_clock(automation, CONFIG_DEMO_TIMEZONE, CONFIG_DEMO_NTP_SERVER);
     if (clock_err != ESP_OK)
         ESP_LOGW("demo", "Rule clock unavailable: %s", esp_err_to_name(clock_err));
 #endif

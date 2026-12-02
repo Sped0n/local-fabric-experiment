@@ -8,8 +8,8 @@ export function ActionSteps(p) {
   const replace = (i, v) =>
     p.change(p.steps.map((old, j) => (j === i ? v : old)));
   return (
-    <fieldset class="actions">
-      <legend>Actions</legend>
+    <fieldset class={"actions " + p.label.toLowerCase()}>
+      <legend>{p.label}</legend>
       <For keyed={false} each={p.steps}>
         {(step, i) => {
           const initiallyOpen = i > 0 && !pathKey(step());
@@ -83,7 +83,7 @@ export function ActionSteps(p) {
           );
         }}
       </For>
-      <Show when={pathKey(p.steps.at(-1))}>
+      <Show when={!p.steps.length || pathKey(p.steps.at(-1))}>
         <AddRow
           disabled={p.steps.length >= 8}
           onAdd={() => p.change([...p.steps, {}])}

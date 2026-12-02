@@ -4,7 +4,7 @@
 #define MCP_META "io.modelcontextprotocol/"
 #define MCP_COMPLETE "{\"resultType\":\"complete\"}"
 #define MCP_CACHE "\"ttlMs\":0,\"cacheScope\":\"private\""
-enum { MCP_STATUS, MCP_METADATA, MCP_STATE, MCP_ACTIVITY, MCP_RULES, MCP_ACTIONS, MCP_RUNS, MCP_RESOURCE_COUNT };
+enum { MCP_STATUS, MCP_METADATA, MCP_STATE, MCP_ACTIVITY, MCP_WEATHER, MCP_RULES, MCP_ACTIONS, MCP_RUNS, MCP_RESOURCE_COUNT };
 extern const char *const mcp_resource_uris[MCP_RESOURCE_COUNT];
 bool mcp_property_path(const char *uri, fabric_property_path_t *path);
 esp_err_t mcp_get_property(const fabric_property_path_t *path, cJSON **prop);

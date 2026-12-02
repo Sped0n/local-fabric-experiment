@@ -7,14 +7,17 @@
 static fabric_manager_handle_t manager;
 static fabric_automation_t automation;
 extern const char rule_schema[] asm("_binary_rule_definition_json_start");
-const char *const mcp_resource_uris[MCP_RESOURCE_COUNT] = {
-    [MCP_STATUS] = "fabric://status",          [MCP_METADATA] = "fabric://devices/metadata",
-    [MCP_STATE] = "fabric://devices/state",    [MCP_ACTIVITY] = "fabric://activity",
-    [MCP_RULES] = "fabric://automation/rules", [MCP_ACTIONS] = "fabric://automation/actions",
-    [MCP_RUNS] = "fabric://automation/runs"};
+const char *const mcp_resource_uris[MCP_RESOURCE_COUNT] = {[MCP_STATUS] = "fabric://status",
+                                                           [MCP_METADATA] = "fabric://devices/metadata",
+                                                           [MCP_STATE] = "fabric://devices/state",
+                                                           [MCP_ACTIVITY] = "fabric://activity",
+                                                           [MCP_WEATHER] = "fabric://weather",
+                                                           [MCP_RULES] = "fabric://automation/rules",
+                                                           [MCP_ACTIONS] = "fabric://automation/actions",
+                                                           [MCP_RUNS] = "fabric://automation/runs"};
 int mcp_resource_index(const char *uri)
 {
-    for (int i = 0; uri && i < (automation ? MCP_RESOURCE_COUNT : MCP_RULES); i++)
+    for (int i = 0; uri && i < (automation ? MCP_RESOURCE_COUNT : MCP_WEATHER); i++)
         if (!strcmp(uri, mcp_resource_uris[i]))
             return i;
     return -1;
@@ -80,6 +83,12 @@ typedef struct {
     bool rule;
 } tool_t;
 static const tool_t tools[] = {
+    {"weather.clear_location", "Stop polling and forget the weather location", NULL, {{0}}, true},
+    {"weather.set_location",
+     "Set the outdoor weather location",
+     NULL,
+     {{"name", "string"}, {"latitude", "number"}, {"longitude", "number"}},
+     true},
     {"device.get", "Read a logical device and its capabilities", NULL, {{"device_id", "integer"}}},
     {"device.set_identity",
      "Set the device name and room without changing its stable ID; empty room clears it",
@@ -145,7 +154,7 @@ static esp_err_t list_items(httpd_req_t *r, const char *id, bool list_tools)
             if (automation || !tools[i].rule)
                 ok = describe(list, &tools[i]);
     } else
-        for (int i = 0; ok && i < (automation ? MCP_RESOURCE_COUNT : MCP_RULES); i++) {
+        for (int i = 0; ok && i < (automation ? MCP_RESOURCE_COUNT : MCP_WEATHER); i++) {
             cJSON *obj = cJSON_CreateObject();
             ok = cJSON_AddItemToArray(list, obj) && cJSON_AddStringToObject(obj, "uri", mcp_resource_uris[i]) &&
                 cJSON_AddStringToObject(obj, "name", mcp_resource_uris[i] + 9) &&
@@ -194,6 +203,10 @@ static esp_err_t read_resource(httpd_req_t *r, const char *id, const char *uri)
             json = cJSON_PrintUnformatted(prop);
         cJSON_Delete(prop);
     }
+#if CONFIG_FABRIC_AUTOMATION
+    if (index == MCP_WEATHER)
+        fabric_automation_weather_json(automation, &json);
+#endif
     if (index == MCP_STATUS)
         json = http_status_json();
     if (index == MCP_ACTIVITY)
@@ -233,6 +246,9 @@ static bool valid_args(const tool_t *tool, const cJSON *args)
         } else if (!strcmp(a->type, "object")) {
             if (!cJSON_IsObject(v))
                 return false;
+        } else if (!strcmp(a->type, "number")) {
+            if (!cJSON_IsNumber(v))
+                return false;
         } else if (!cJSON_IsNumber(v) || !(v->valuedouble >= 0 && v->valuedouble <= UINT32_MAX) ||
                    trunc(v->valuedouble) != v->valuedouble)
             return false;
@@ -255,6 +271,15 @@ static esp_err_t call_tool(httpd_req_t *r, const char *id, const char *name, con
     char *json = NULL, diagnostic[128] = {0};
     if (tool->route)
         err = http_submit_control(tool->route, args);
+#if CONFIG_FABRIC_AUTOMATION
+    else if (!strcmp(name, "weather.clear_location"))
+        err = fabric_automation_set_location(automation, NULL, 0, 0);
+    else if (!strcmp(name, "weather.set_location"))
+        err = fabric_automation_set_location(automation,
+                                             cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(args, "name")),
+                                             cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(args, "latitude")),
+                                             cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(args, "longitude")));
+#endif
     else if (!strcmp(name, "device.set_identity"))
         err = fabric_manager_set_device_identity(
             manager, (uint32_t)cJSON_GetObjectItemCaseSensitive(args, "device_id")->valuedouble,

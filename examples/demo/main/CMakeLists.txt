@@ -3,7 +3,7 @@ if(FABRIC_MODEL_TEST)
 else()
     set(main_src demo.c console.c)
     if(CONFIG_FABRIC_AUTOMATION)
-        list(APPEND main_src rule_clock.c demo_automation.c)
+        list(APPEND main_src demo_automation.c)
     endif()
 endif()
 idf_component_register(SRCS ${main_src} json_memory.c PRIV_INCLUDE_DIRS "../../../components/local_fabric"

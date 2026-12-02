@@ -65,7 +65,7 @@ Bulk Local Fabric allocations (model arrays, report and activity snapshots, stor
 
 On the same 13-device S31, a placement probe verified all 31 concurrent run records (**6,944 B**) and the device snapshot arrays (**4,136 B** of payload) in PSRAM. In five batches of 31 five-second delays, the median drop in free internal RAM while waiting was **6,578 B before → 190 B after**. Each batch compares a median of seven active samples to the mean of its two adjacent idle medians; these are whole-board readings, not peak heap. The uninstrumented PSRAM build again completed all 186 complex sequences with a **304 ms** median report-to-lamp latency. The preceding same-session run was noisy (861–3,351 ms); these measurements support a placement improvement, not a claim of faster device response.
 
-**Watch → Only if → Actions.** Watch up to four sources: a device property changing or the local clock ticking every minute. A change to **any** watched source evaluates the rule once. Only if holds all comparisons and time schedules; **all** its conditions must pass. With no conditions, every evaluation runs the actions. For example, this raw `when` watches a contact and the local minute:
+**Trigger → Conditions → Then → Otherwise.** Choose up to four trigger events. Any matching event starts one evaluation. “Rises above 28 °C” matches a crossing, not every poll above 28 °C. Clock triggers match entry into a selected local minute or time window. With two or more conditions, choose **Match all (AND)** (default) or **Match any (OR)**. AND runs Then only if every condition passes. OR runs Then on the first match, even if another reading is unavailable. Otherwise is optional: it runs only for a known non-match, never because a reading is missing. Without conditions, a matching trigger runs Then. Existing raw rules may still watch a contact and the local minute together:
 
 ```json
 [{"name":"open","device":7,"endpoint":2,"cluster":"boolean_state","property":"state"},
@@ -81,9 +81,11 @@ if not ready(event.previous) and ready(event.current) then
 end
 ```
 
-Watched properties are captured together under the Manager lock. The clock advances once per minute, even if a condition is still true. No clock event runs before sync; the first synchronized reading or a jump over missed minutes resets the baseline without catch-up actions. A watched condition uses the event snapshot; an unwatched condition reads the current property or local time without adding a watch. For example, watch a lock and the clock, and check “unlocked” and “during 20:00–23:00”: every tick in that window runs the actions while unlocked. Watch just the lock to evaluate only when its state changes.
+The engine captures watched properties together under the Manager lock. New visual rules use named `when` inputs with `independent: true`: each input establishes its own baseline. `event.current` contains known values, and `event.previous` contains only changed inputs with a valid baseline. No action on first observation, reconnect, or missed clock minutes. An unavailable input does not block unrelated trigger edges. Saved rules without this flag keep the original all-input baseline and complete previous snapshot.
 
-Existing visual rules that stored edge predicates keep their original Lua and open in the raw editor; they are not silently converted to repeating rules.
+Existing visual definitions without a `triggers` list open as raw Lua without reinterpretation.
+
+**System Settings → Outdoor weather.** Search for a city, or explicitly ask the browser to suggest one by network location (GeoJS). Confirm the city to store its coordinates on the board. The board fetches Open-Meteo temperature (°C), humidity (%) and US AQI immediately after a location change and every ten minutes thereafter. The UI and rules read only the cache (`fabric://weather`); no read performs network I/O. A failed request keeps the last observation and timestamp. Automation treats observations two hours old as unknown; a new city or recovery after staleness starts a new baseline. Use `{ "name":"outdoor", "weather":"temperature_c" }` in an independent watch, or `automation.weather("temperature_c")` to read a condition without watching it. Other keys are `humidity_percent` and `us_aqi`.
 
 For a time **condition only**, do not watch the clock. Read it in the handler before invoking the action:
 
@@ -94,7 +96,7 @@ if not t or t.weekday ~= 5 or t.hour < 18 or t.hour >= 22 then return end
 
 This permits Friday 18:00–22:00 (end exclusive). Weekdays are Monday = 1 through Sunday = 7; hour is 0–23 and minute is 0–59. Each call reads the current local time. It is `nil` until the first successful SNTP sync since startup; after sync, the system clock keeps running through network outages. The demo uses `CONFIG_DEMO_TIMEZONE` (POSIX TZ, default `UTC0`) and `CONFIG_DEMO_NTP_SERVER` (default `pool.ntp.org`; set a reachable LAN server on isolated networks). Calling `local_time()` does not register a wake input.
 
-`event.previous` and `event.current` are the trigger values. `matter.get_property()` reads the latest committed scalar on each call; missing/offline values return `nil`. A handler builds up to eight ordered steps. Nothing is submitted unless the whole body returns successfully. `automation.skip(reason[, observed])` terminates Lua, discards queued steps and records a skipped trace. A plain return without actions creates no trace. In **Actions**, choose a device action, registered local action or **Delay** from the same picker. **Add action** appends the next step:
+`event.previous` and `event.current` are the trigger values. `matter.get_property()` reads the latest committed scalar on each call; missing/offline values return `nil`. A handler builds up to eight ordered steps. Nothing is submitted unless the whole body returns successfully. `automation.skip(reason[, observed])` terminates Lua, discards queued steps and records a skipped trace. A plain return without actions creates no trace. In either action branch, choose a device action, registered local action or **Delay** from the same picker. **Add action** appends the next step:
 
 ```lua
 matter.invoke_action(3, 1, "on_off", "set", {on=true})

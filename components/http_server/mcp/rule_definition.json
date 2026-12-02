@@ -3,6 +3,7 @@
   "required": ["enabled", "when", "source"],
   "additionalProperties": false,
   "properties": {
+    "independent": {"const": true, "description":"Named inputs establish baselines independently; event.previous contains only inputs that changed."},
     "enabled": {
       "type": "boolean"
     },
@@ -89,6 +90,12 @@
                     "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,22}$"
                   }
                 },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": ["name", "weather"],
+                "properties": {"name":{"type":"string","pattern":"^[A-Za-z_][A-Za-z0-9_]{0,22}$"},"weather":{"enum":["temperature_c","humidity_percent","us_aqi"]}},
                 "additionalProperties": false
               },
               {

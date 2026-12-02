@@ -3,15 +3,17 @@ import { devices, deviceState } from "../connection.js";
 
 import { capabilityName, reading } from "../devices/capabilities.js";
 const pathKey = (p) =>
-  p?.clock
-    ? "clock:" + p.clock
-    : p?.delay_s !== undefined
-      ? "delay"
-      : p?.native
-        ? "local:" + p.native
-        : p?.device
-          ? [p.device, p.endpoint, p.cluster, p.property ?? p.name].join("/")
-          : "";
+  p?.weather
+    ? "weather:" + p.weather
+    : p?.clock
+      ? "clock:" + p.clock
+      : p?.delay_s !== undefined
+        ? "delay"
+        : p?.native
+          ? "local:" + p.native
+          : p?.device
+            ? [p.device, p.endpoint, p.cluster, p.property ?? p.name].join("/")
+            : "";
 function paths(kind) {
   return devices.flatMap((d) =>
     Object.entries(deviceState[d.device_id]?.endpoints ?? {}).flatMap(
@@ -37,11 +39,13 @@ function Selector(p) {
   const group = (o) =>
     o.device
       ? String(o.device)
-      : o.clock
-        ? "clock"
-        : o.delay_s !== undefined
-          ? "delay"
-          : "local";
+      : o.weather
+        ? "weather"
+        : o.clock
+          ? "clock"
+          : o.delay_s !== undefined
+            ? "delay"
+            : "local";
   const groups = () => [...new Set(p.options.map(group))];
   const [chosen, choose] = createSignal(
     p.initialDevice ? String(p.initialDevice) : "",
@@ -70,6 +74,7 @@ function Selector(p) {
                 {devices.find((d) => d.device_id === Number(key))?.name ??
                   {
                     clock: "Local clock",
+                    weather: "Outdoor weather",
                     delay: "Delay",
                     local: "Local actions",
                   }[key] ??
@@ -107,6 +112,8 @@ function Selector(p) {
 }
 function describePath(path, items) {
   if (!path) return "";
+  if (path.weather)
+    return items.find((o) => o.weather === path.weather)?.label ?? path.weather;
   if (path.clock) {
     const time = (m) =>
       String(Math.floor(m / 60)).padStart(2, "0") +
@@ -135,32 +142,34 @@ function describePath(path, items) {
       capabilityName(path.cluster, path.property || path.name))
   );
 }
-function describeTest(test, items) {
-  const title = describePath(test, items);
-  if (!title || test?.clock || !test.op) return title;
-  if (test.op === "true" || test.op === "false") {
-    const positive = test.op === "true";
-    if (test.cluster === "on_off")
-      return title + (positive ? " is on" : " is off");
-    if (test.cluster === "occupancy_sensing")
-      return title + (positive ? " is occupied" : " is unoccupied");
-    return title + " is " + test.op;
+function operatorLabel(op, cluster) {
+  if (op === "true" || op === "false") {
+    if (cluster === "on_off") return op === "true" ? "is on" : "is off";
+    if (cluster === "occupancy_sensing")
+      return op === "true" ? "is occupied" : "is unoccupied";
+    return "is " + op;
   }
-  const meta = items.find((o) => pathKey(o) === pathKey(test))?.meta;
-  const option = meta?.enum?.find((o) => (o?.value ?? o) === test.value);
-  const op =
+  return (
     {
+      changes: "changes",
       ">": "is above",
       "<": "is below",
       ">=": "is at least",
       "<=": "is at most",
-      "==": "is",
-      "!=": "is not",
-    }[test.op] ?? test.op;
+      "==": "is equal to",
+      "!=": "is not equal to",
+    }[op] ?? op
+  );
+}
+function describeTest(test, items) {
+  const title = describePath(test, items);
+  if (!title || test?.clock || !test.op) return title;
+  const comparison = title + " " + operatorLabel(test.op, test.cluster);
+  if (test.op === "changes" || test.type === "boolean") return comparison;
+  const meta = items.find((o) => pathKey(o) === pathKey(test))?.meta;
+  const option = meta?.enum?.find((o) => (o?.value ?? o) === test.value);
   return (
-    title +
-    " " +
-    op +
+    comparison +
     " " +
     reading(test.cluster, test.property, {
       value: test.value,
@@ -185,7 +194,7 @@ function makeTest(p, op) {
   if (!p) return undefined;
   const { label, meta, ...path } = p;
   const t = { ...path, type: meta.type, op: op ?? operators[meta.type][0] };
-  if (t.type !== "boolean") {
+  if (t.type !== "boolean" && t.op !== "changes") {
     const first = choices(meta)[0];
     t.value =
       t.type === "enum"
@@ -199,12 +208,6 @@ function makeTest(p, op) {
 function TestPredicate(p) {
   const selected = () => p.options.find((v) => pathKey(v) === pathKey(p.test)),
     meta = () => selected()?.meta;
-  const labels = {
-    true: "is true",
-    false: "is false",
-    "==": "is equal to",
-    "!=": "is not equal to",
-  };
   return (
     <>
       <Show when={meta()}>
@@ -216,16 +219,22 @@ function TestPredicate(p) {
               p.change(makeTest(selected(), e.currentTarget.value))
             }
           >
-            <For each={operators[meta().type]}>
+            <For
+              each={
+                p.trigger
+                  ? ["changes", ...operators[meta().type]]
+                  : operators[meta().type]
+              }
+            >
               {(op) => (
                 <option value={op} selected={p.test.op === op}>
-                  {labels[op] ?? op}
+                  {operatorLabel(op, p.test.cluster)}
                 </option>
               )}
             </For>
           </select>
         </label>
-        <Show when={meta().type !== "boolean"}>
+        <Show when={meta().type !== "boolean" && p.test.op !== "changes"}>
           <label>
             Value {meta().unit}
             <Show

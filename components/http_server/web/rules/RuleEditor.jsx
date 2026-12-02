@@ -10,12 +10,21 @@ import {
 import { Glyph } from "../Glyph.jsx";
 import { parameters } from "../fields.jsx";
 import { describePath, pathKey, paths } from "./PropertyFields.jsx";
+import { weatherFields } from "../weather.js";
 import { WatchFields } from "./WatchFields.jsx";
 import { ConditionFields } from "./ConditionFields.jsx";
 import { savedRule } from "./compile.js";
 import { Traces } from "./Traces.jsx";
 import { ActionSteps } from "./ActionSteps.jsx";
 
+const propertyOptions = () => [
+  ...paths("properties"),
+  ...Object.entries(weatherFields).map(([weather, [label, unit]]) => ({
+    weather,
+    label,
+    meta: { type: "number", unit, step: 0.1 },
+  })),
+];
 const blankRule = () => ({
   mode: "visual",
   enabled: true,
@@ -23,7 +32,7 @@ const blankRule = () => ({
   title: "",
 });
 export function RuleEditor(p) {
-  const props = createMemo(() => paths("properties"));
+  const props = createMemo(propertyOptions);
   const target = () => p.route.split("/")[1] ?? "";
   const history = () =>
     target() !== "new" && p.route.split("/")[2] === "history";
@@ -135,8 +144,9 @@ function Editor(p) {
           enabled: original.enabled,
           title: original.title,
           when: original.when,
-          // Older editor forms embedded edge predicates in their watches. Keep their executable Lua intact.
-          ...(original.editor?.action && !original.editor.when
+          independent: original.independent,
+          // Never reinterpret a saved rule from a different trigger model.
+          ...(original.editor?.triggers
             ? { ...original.editor, mode: "visual" }
             : { mode: "raw", source: original.source }),
         },
@@ -148,7 +158,7 @@ function Editor(p) {
   onCleanup(() => {
     closed = true;
   });
-  const props = createMemo(() => paths("properties")),
+  const props = createMemo(propertyOptions),
     actions = createMemo(() => [
       ...paths("actions"),
       ...localActions().map((a) => ({
@@ -174,7 +184,7 @@ function Editor(p) {
         );
       if (
         original &&
-        ["enabled", "title", "source", "editor", "when"].some(
+        ["enabled", "title", "source", "editor", "when", "independent"].some(
           (k) =>
             JSON.stringify(rows[index]?.[k]) !== JSON.stringify(baseline?.[k]),
         )
@@ -218,24 +228,28 @@ function Editor(p) {
   async function save(form) {
     const def = { ...draft() };
     if (
-      !def.when ||
-      (Array.isArray(def.when) && !def.when.length) ||
+      (def.mode === "raw" &&
+        (!def.when || (Array.isArray(def.when) && !def.when.length))) ||
+      (def.mode === "visual" && !def.triggers?.length) ||
       (def.mode === "visual" && !def.action)
     )
       throw Error("Select what to watch and an action");
     if (def.mode === "visual") {
-      const items = steps().map((step, i) => {
-        if (step.delay_s !== undefined) return step;
-        const desc = descriptor(step);
-        if (!desc) throw Error("Select an available action for each step");
-        return {
-          ...step,
-          arguments: parameters(
-            form.querySelectorAll("[data-then-step]")[i],
-            desc.meta.arguments,
-          ),
-        };
-      });
+      const readSteps = (items, section) =>
+        items.map((step, i) => {
+          if (step.delay_s !== undefined) return step;
+          const desc = descriptor(step);
+          if (!desc) throw Error("Select an available action for each step");
+          return {
+            ...step,
+            arguments: parameters(
+              form.querySelectorAll("." + section + " [data-then-step]")[i],
+              desc.meta.arguments,
+            ),
+          };
+        });
+      const items = readSteps(steps(), "then");
+      def.otherwise = readSteps(def.otherwise ?? [], "otherwise");
       if (!items.length) throw Error("Add an action or delay");
       def.action = items.length === 1 ? items[0] : items;
       delete def.source;
@@ -314,14 +328,13 @@ function Editor(p) {
             </label>
           </Show>
         </div>
-        <WatchFields
-          seedDevice={p.initialDevice}
-          visual={draft().mode === "visual"}
-          when={draft().when}
-          options={props()}
-          change={(v) => set("when", v)}
-        />
         <Show when={draft().mode === "raw"}>
+          <WatchFields
+            seedDevice={p.initialDevice}
+            when={draft().when}
+            options={props()}
+            change={(v) => set("when", v)}
+          />
           <label class="lua-body">
             Lua body
             <textarea
@@ -339,16 +352,34 @@ function Editor(p) {
         </Show>
         <Show when={draft().mode === "visual"}>
           <ConditionFields
+            trigger
+            seedDevice={p.initialDevice}
+            options={props()}
+            conditions={draft().triggers ?? []}
+            change={(v) => set("triggers", v)}
+          />
+          <ConditionFields
             options={props()}
             conditions={draft().conditions ?? []}
+            mode={draft().conditionMode ?? "all"}
+            changeMode={(v) => set("conditionMode", v)}
             change={(v) => set("conditions", v)}
           />
           <ActionSteps
+            label="Then"
             steps={steps()}
             options={stepOptions()}
             descriptor={descriptor}
             select={(key) => selected(actions(), key)}
             change={(v) => set("action", v)}
+          />
+          <ActionSteps
+            label="Otherwise"
+            steps={draft().otherwise ?? []}
+            options={stepOptions()}
+            descriptor={descriptor}
+            select={(key) => selected(actions(), key)}
+            change={(v) => set("otherwise", v)}
           />
         </Show>
 
@@ -369,7 +400,11 @@ function Editor(p) {
                   const mode = e.currentTarget.value;
                   const d = draft();
                   if (
-                    (d.when || d.action || d.conditions?.length || d.source) &&
+                    (d.triggers?.length ||
+                      d.when ||
+                      d.action ||
+                      d.conditions?.length ||
+                      d.source) &&
                     !confirm(
                       "Clear this draft and switch mode? The saved rule keeps running until you save a replacement.",
                     )
@@ -397,6 +432,7 @@ function Editor(p) {
               </a>
               <button
                 type="button"
+                class="danger"
                 disabled={busy()}
                 onClick={() => {
                   if (confirm("Delete this rule?")) attempt(() => commit(null));

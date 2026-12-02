@@ -4,6 +4,9 @@
 #include "esp_memory_utils.h"
 #include "esp_timer.h"
 #include "fabric_automation.h"
+extern "C" {
+#include "manager/automation/engine.h"
+}
 #include "private/manager.h"
 #include "private/json.h"
 #include "private/utf8.h"
@@ -487,6 +490,14 @@ extern "C" void app_main()
     check(1066, true);
     xSemaphoreTake(fired, pdMS_TO_TICKS(100));
     ESP_ERROR_CHECK(fabric_automation_save(automation, 2, nullptr, why, sizeof(why)));
+    // Unconfigured weather and an unsynchronized clock must not suppress an independent property trigger.
+    snprintf(
+        body, sizeof(body),
+        R"rule({"enabled":true,"independent":true,"when":[{"name":"p","device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},{"name":"t","weather":"temperature_c"},{"name":"clock","clock":"minute"}],"source":"if event.previous.p and event.current.p > event.previous.p and event.current.t==nil and event.current.clock==nil then automation.invoke_local('record',{}) end"})rule",
+        (unsigned long)id);
+    ESP_ERROR_CHECK(fabric_automation_save(automation, 1, body, why, sizeof(why)));
+    assert(xSemaphoreTake(fired, pdMS_TO_TICKS(150)) == pdFALSE);
+    check(1068, true);
     // Set only the emulator clock. A plausible wall time is not proof of synchronization.
     assert(setenv("TZ", "TST-2", 1) == 0);
     tzset();
@@ -572,8 +583,8 @@ extern "C" void app_main()
     static SemaphoreHandle_t notifications;
     notifications = xSemaphoreCreateCounting(255, 0);
     assert(notifications);
-    fabric_automation_set_changed_handler(automation, [](bool trace) {
-        if (trace)
+    fabric_automation_set_changed_handler(automation, [](fabric_automation_view_t view) {
+        if (view == FABRIC_AUTOMATION_RUNS)
             xSemaphoreGive(notifications);
     });
     check(902, false);

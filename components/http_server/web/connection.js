@@ -20,12 +20,14 @@ const [token, setToken] = createSignal(savedToken()),
 const [devices, setDevices] = createStore([]),
   [deviceState, setDeviceState] = createStore({}),
   [status, setStatus] = createSignal(null),
+  [weather, setWeather] = createSignal(null),
   [deviceActivity, setDeviceActivity] = createSignal(null),
   [rules, setRules] = createSignal(null),
   [localActions, setLocalActions] = createSignal([]);
 
 const resources = {
   "fabric://status": setStatus,
+  "fabric://weather": setWeather,
   "fabric://devices/metadata": ({ devices }) =>
     setDevices(
       reconcile(
@@ -89,6 +91,7 @@ function connect() {
       setStatus(null);
       setRules(null);
       setDeviceActivity(null);
+      setWeather(null);
       setLocalActions([]);
       return;
     }
@@ -146,6 +149,7 @@ export {
   localActions,
   attempt,
   status,
+  weather,
   refreshStatus,
   connect,
 };

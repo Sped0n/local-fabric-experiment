@@ -12,10 +12,12 @@ import {
   setNotice,
   status,
   token,
+  weather,
 } from "./connection.js";
 import { DevicePanel } from "./devices/DevicePanel.jsx";
 import { DeviceActivity } from "./DeviceActivity.jsx";
 import { RuleEditor } from "./rules/RuleEditor.jsx";
+import { WeatherSettings } from "./WeatherSettings.jsx";
 import { StatusPage } from "./StatusPage.jsx";
 import { Shell } from "./Shell.jsx";
 import "./styles.css";
@@ -100,6 +102,9 @@ function SettingsPage(p) {
   }
   return (
     <section>
+      <Show when={weather()}>
+        <WeatherSettings />
+      </Show>
       <button
         disabled={link() !== "Live" || rotating()}
         onClick={() => attempt(rotate)}

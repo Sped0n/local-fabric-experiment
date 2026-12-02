@@ -14,7 +14,8 @@ export function WatchFields(p) {
     if (
       rows.length === 1 &&
       !rows[0].clock &&
-      (p.visual || !Array.isArray(p.when))
+      !rows[0].weather &&
+      !Array.isArray(p.when)
     ) {
       const { name, ...property } = rows[0];
       return p.change(property);
@@ -58,30 +59,36 @@ export function WatchFields(p) {
               <fieldset>
                 <Selector
                   required
-                  label={p.visual ? "Source" : "Watched input"}
+                  label="Watched input"
                   options={available().filter(
                     (v) =>
-                      !inputs().some((r, j) => j !== i && pathKey(r) === pathKey(v)),
+                      !inputs().some(
+                        (r, j) => j !== i && pathKey(r) === pathKey(v),
+                      ),
                   )}
-                  initialDevice={!i && !pathKey(entry()) ? p.seedDevice : undefined}
+                  initialDevice={
+                    !i && !pathKey(entry()) ? p.seedDevice : undefined
+                  }
                   value={pathKey(entry())}
                   change={(k) => {
                     const pick = available().find((v) => pathKey(v) === k);
                     const v = pick?.clock
                       ? { clock: "minute" }
-                      : pick
-                        ? {
-                            device: pick.device,
-                            endpoint: pick.endpoint,
-                            cluster: pick.cluster,
-                            property: pick.property,
-                          }
-                        : {};
+                      : pick?.weather
+                        ? { weather: pick.weather }
+                        : pick
+                          ? {
+                              device: pick.device,
+                              endpoint: pick.endpoint,
+                              cluster: pick.cluster,
+                              property: pick.property,
+                            }
+                          : {};
                     if (entry().name) v.name = entry().name;
                     update(v);
                   }}
                 />
-                <Show when={!p.visual && Array.isArray(p.when) && pathKey(entry())}>
+                <Show when={Array.isArray(p.when) && pathKey(entry())}>
                   <label>
                     Name in Lua
                     <input

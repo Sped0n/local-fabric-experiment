@@ -7,7 +7,7 @@ static esp_err_t page(httpd_req_t *r)
 {
     httpd_resp_set_type(r, "text/html; charset=utf-8");
     httpd_resp_set_hdr(r, "Content-Security-Policy",
-                       "default-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'");
+                       "default-src 'self'; connect-src 'self' https://geocoding-api.open-meteo.com https://get.geojs.io; style-src 'self'; frame-ancestors 'none'; base-uri 'none'");
     return httpd_resp_send(r, index_start, index_end - index_start);
 }
 static esp_err_t stylesheet(httpd_req_t *r)

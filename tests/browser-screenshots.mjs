@@ -192,7 +192,7 @@ try {
       "const f=document.querySelector('.editor form');const input=f.querySelector('.title-input input');input.value='Layout preview';input.dispatchEvent(new Event('input',{bubbles:true})); f.reportValidity()",
     );
     await until(
-      "return document.querySelector('.watches select')?.checkVisibility()",
+      "return document.querySelector('.triggers select')?.checkVisibility()",
     );
     await shot(size + "-watch");
     assert(
@@ -205,7 +205,7 @@ try {
       js(
         "return [...document.querySelectorAll('.editor form > fieldset > legend')].map(e=>e.textContent)",
       );
-    assert.deepEqual(await sections(), ["Watch", "Only if", "Actions"]);
+    assert.deepEqual(await sections(), ["Trigger", "Conditions", "Then", "Otherwise"]);
     await js("document.querySelector('.conditions .add-row').click()");
     await until(
       "return !!document.querySelector('.conditions .rule-row[open]')",
@@ -220,6 +220,12 @@ try {
       "document.querySelector('.conditions details[open] summary').click()",
     );
     await shot(size + "-condition");
+    await js("document.querySelector('.conditions .add-row').click()");
+    await until(`return document.querySelector('[aria-label="Condition mode"]')?.value === 'all'`);
+    await js(`const mode=document.querySelector('[aria-label="Condition mode"]');mode.value='any';mode.dispatchEvent(new Event('change',{bubbles:true}))`);
+    await until("return document.querySelector('.conditions .rule-row[open]')?.textContent.includes('Or condition')");
+    await js("document.querySelector('.conditions .rule-entry:last-of-type button.remove-row').click()");
+    await until(`return !document.querySelector('[aria-label="Condition mode"]')`);
     const remove = await js(
       "return document.querySelector('.conditions button[aria-label=\"Remove condition\"]')",
     );
