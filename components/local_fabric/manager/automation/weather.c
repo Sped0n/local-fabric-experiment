@@ -1,6 +1,5 @@
 #include "weather.h"
 #include "cJSON.h"
-#include "engine.h"
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
@@ -22,7 +21,8 @@ struct weather_service {
     uint32_t generation;
     SemaphoreHandle_t settings_lock, done;
     TaskHandle_t worker;
-    fabric_automation_t owner;
+    void (*changed)(void *);
+    void *ctx;
     bool stop;
 };
 bool weather_fresh(const weather_reading_t *r, time_t now)
@@ -47,6 +47,13 @@ esp_err_t weather_set_location(weather_t w, const weather_location_t *loc)
     if (!w)
         return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(w->settings_lock, portMAX_DELAY);
+    const weather_location_t *current = &w->cache.location; // Only settings writers modify this field.
+    if ((!loc && !current->name[0]) ||
+        (loc && !strcmp(loc->name, current->name) && loc->latitude == current->latitude &&
+         loc->longitude == current->longitude)) {
+        xSemaphoreGive(w->settings_lock);
+        return ESP_OK;
+    }
     nvs_handle_t nvs;
     esp_err_t err = nvs_open("weather", NVS_READWRITE, &nvs);
     if (err == ESP_OK) {
@@ -66,7 +73,7 @@ esp_err_t weather_set_location(weather_t w, const weather_location_t *loc)
             ++w->generation;
             for (unsigned i = 0; i < WEATHER_COUNT; i++) {
                 w->cache.readings[i].observed = 0;
-                w->cache.readings[i].epoch++;
+                w->cache.readings[i].baseline_id++;
             }
         }
         portEXIT_CRITICAL(&w->lock);
@@ -75,7 +82,7 @@ esp_err_t weather_set_location(weather_t w, const weather_location_t *loc)
     }
     xSemaphoreGive(w->settings_lock);
     if (err == ESP_OK)
-        automation_weather_changed(w->owner);
+        w->changed(w->ctx);
     return err;
 }
 // Only current fields are requested; never buffer a forecast or an unbounded error page.
@@ -123,7 +130,7 @@ static void refresh(weather_t w, const weather_location_t *loc, uint32_t gen, bo
             weather_reading_t *r = &w->cache.readings[i];
             if (gen == w->generation && timestamp >= r->observed) {
                 if (!weather_fresh(r, now) || timestamp - r->observed >= MAX_AGE)
-                    r->epoch++;
+                    r->baseline_id++;
                 r->value = v;
                 r->observed = (time_t)timestamp;
             }
@@ -147,14 +154,14 @@ static void poll_weather(void *ctx)
         if (loc.name[0]) {
             refresh(w, &loc, gen, false);
             refresh(w, &loc, gen, true);
-            automation_weather_changed(w->owner);
+            w->changed(w->ctx);
         }
         ulTaskNotifyTake(pdTRUE, loc.name[0] ? pdMS_TO_TICKS(REFRESH_MS) : portMAX_DELAY);
     }
     xSemaphoreGive(w->done);
     vTaskDelete(NULL);
 }
-esp_err_t weather_start(fabric_automation_t owner, weather_t *out)
+esp_err_t weather_start(void (*changed)(void *), void *ctx, weather_t *out)
 {
     weather_location_t loc = {0};
     nvs_handle_t nvs;
@@ -171,7 +178,8 @@ esp_err_t weather_start(fabric_automation_t owner, weather_t *out)
     weather_t w = calloc(1, sizeof(*w));
     if (!w)
         return ESP_ERR_NO_MEM;
-    w->owner = owner;
+    w->changed = changed;
+    w->ctx = ctx;
     portMUX_INITIALIZE(&w->lock);
     if (err == ESP_OK)
         w->cache.location = loc;

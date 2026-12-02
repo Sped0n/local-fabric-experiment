@@ -1,3 +1,4 @@
+import { ruleClient } from "./rule-client.mjs";
 // Real board and disposable Chipmunk contact. Reserve a spare rule slot during this test.
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
@@ -9,8 +10,8 @@ const c = createClient(token, url),
   rules = () => c.read("fabric://automation/rules"),
   detail = (id) => c.read(`fabric://automation/runs/${id}`),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const slot = (await rules()).findLastIndex((r) => !r) + 1;
-assert(slot, "need a spare slot");
+const client = ruleClient(c);
+let id;
 const match = Object.entries(
   (await c.read("fabric://devices/state")).devices,
 ).find(([, d]) => d.online && d.endpoints["2"]?.clusters.boolean_state);
@@ -48,14 +49,16 @@ async function report(value) {
   );
 }
 async function save(label, def) {
-  await c.call("rule.save", {
-    slot,
-    definition: { title: title(label), enabled: true, ...def },
-  });
+  const definition = { title: title(label), enabled: true, ...def };
+  if (id) await client.update(id, definition);
+  else id = await client.create(definition);
   await sleep(200);
-  return (await rules())[slot - 1].rule_id;
+  return id;
 }
-const remove = () => c.call("rule.remove", { slot });
+const remove = async () => {
+  await client.remove(id);
+  id = null;
+};
 const finished = (label, outcome) =>
   until(
     async () =>
@@ -123,6 +126,6 @@ try {
     "PASS: skipped guard, quiet mismatch and delay, cancellation, slot reuse, failed action and Lua error",
   );
 } finally {
-  if ((await rules())[slot - 1]?.title.startsWith(key + "/")) await remove();
+  await client.clear();
   await report(original);
 }

@@ -1,10 +1,10 @@
 #include "runner.h"
-#include "private/alloc.h"
 #include "esp_timer.h"
 #include <stdlib.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "private/alloc.h"
 #if CONFIG_FABRIC_AUTOMATION_TIMING
 #include "esp_log.h"
 #endif
@@ -73,18 +73,19 @@ static void process(automation_runner_t *r, action_run_t *run)
     if (run->phase == DELAYED || run->phase == REPLIED) {
         if (run->result == ESP_OK)
             advance(run);
-    } else if (p->delay_seconds) {
+    } else if (p->kind == STEP_DELAY) {
         run->deadline = esp_timer_get_time() + INT64_C(1000000) * p->delay_seconds;
         run->phase = DELAYED;
         return;
     } else {
         run->phase = WAITING_REPLY;
         xSemaphoreGive(r->lock);
-        esp_err_t err = p->hook ? p->hook->try_enqueue(p->hook->context, p->args)
-                                : fabric_manager_invoke_action(r->manager, p->device, p->endpoint, p->cluster, p->name,
-                                                               p->args, completed, run);
+        esp_err_t err = p->kind == STEP_LOCAL
+            ? p->local_action->try_enqueue(p->local_action->context, p->args)
+            : fabric_manager_invoke_action(r->manager, p->device.id, p->device.endpoint, p->cluster, p->device.action,
+                                           p->args, completed, run);
         xSemaphoreTake(r->lock, portMAX_DELAY);
-        if (!p->hook && err == ESP_OK)
+        if (p->kind == STEP_DEVICE && err == ESP_OK)
             return; // Callback owns the transition to REPLIED, including an inline completion.
         run->result = err;
         if (err == ESP_OK)

@@ -1,5 +1,6 @@
 import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
 import { link, notice, rules } from "./connection.js";
+import { Toast } from "./Toast.jsx";
 
 const pages = {
   status: "System Status",
@@ -188,6 +189,7 @@ export function Shell(p) {
           </div>
         </main>
       </div>
+      <Toast />
     </div>
   );
 }

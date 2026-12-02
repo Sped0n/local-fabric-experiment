@@ -42,13 +42,22 @@ CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader,
     return CHIP_NO_ERROR;
 }
 
+property_value property(const cluster_state &storage, unsigned)
+{
+    const auto &s = *reinterpret_cast<const state *>(storage.bytes);
+    return {.name = "level_percent",
+            .unit = "percent",
+            .type = s.reported && !s.is_null ? property_type::number : property_type::unknown,
+            .number = double(std::max<uint32_t>(1, (uint32_t(s.level) * 100U + 127U) / 254U))};
+}
 esp_err_t encode_json(const data_model::cluster_state *storage, cJSON *properties, cJSON *actions)
 {
-    const auto &current = *reinterpret_cast<const state *>(storage->bytes);
-    const uint32_t percent = std::max<uint32_t>(1, (static_cast<uint32_t>(current.level) * 100U + 127U) / 254U);
-    cJSON *value = current.reported && !current.is_null ? cJSON_CreateNumber(percent) : cJSON_CreateNull();
-    ESP_RETURN_ON_ERROR(json::number_property(properties, "level_percent", value, "percent", 0, 100), "level_control",
-                        "encode property");
+    const auto v = property(*storage, 0);
+    esp_err_t err = json::number_property(
+        properties, v.name, v.type == property_type::number ? cJSON_CreateNumber(v.number) : cJSON_CreateNull(), v.unit,
+        0, 100, 1);
+    if (err != ESP_OK)
+        return err;
     if (!actions)
         return ESP_OK;
     cJSON *arguments = json::add_action(actions, "set_level");
@@ -93,6 +102,7 @@ const data_model::cluster_adapter adapter = {
     .decode_attribute = decode_attribute,
     .encode_json = encode_json,
     .invoke_action = invoke_action,
+    .property = property,
 };
 
 } // namespace data_model::clusters::level_control

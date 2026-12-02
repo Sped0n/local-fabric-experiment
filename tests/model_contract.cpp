@@ -4,12 +4,8 @@
 #include "esp_memory_utils.h"
 #include "esp_timer.h"
 #include "fabric_automation.h"
-extern "C" {
-#include "manager/automation/engine.h"
-}
-#include "private/manager.h"
-#include "private/json.h"
-#include "private/utf8.h"
+#include "esp_event.h"
+#include "esp_netif_sntp.h"
 #include "nvs_flash.h"
 #include <app-common/zap-generated/cluster-objects.h>
 #include <app/data-model/List.h>
@@ -19,6 +15,10 @@ extern "C" {
 #include <ctime>
 #include <sys/time.h>
 #include "../examples/demo/main/json_memory.h"
+#include "manager/manager.h"
+#include "private/lock_guard.h"
+#include "private/json.h"
+#include "private/utf8.h"
 
 namespace {
 constexpr uint64_t node = 41;
@@ -113,12 +113,22 @@ void update(fabric_manager *manager, int16_t value, bool initial = false, esp_er
         emit(manager, 0x201, 0x15, false, 500);
     }
     emit(manager, pressure, 0, false, value);
-    data_model::report_end(nullptr, node, outcome, initial, manager);
+    data_model::report_end(nullptr, node, outcome, manager);
 }
 
 #if CONFIG_FABRIC_AUTOMATION
 // Hold an accepted command at the adapter boundary. No hardware timing assumptions: the test decides
 // when submission returns and when the old reply arrives, including an inline callback.
+fabric_rule_version_t versions[2]{};
+esp_err_t write_rule(fabric_automation_t service, unsigned fixture, const char *body, char *msg, size_t size)
+{
+    auto &version = versions[fixture - 1];
+    fabric_rule_version_t saved{};
+    esp_err_t err = fabric_automation_write(service, version, body, &saved, msg, size);
+    if (err == ESP_OK)
+        version = body ? saved : fabric_rule_version_t{};
+    return err;
+}
 void test_inflight_edit(fabric_manager *manager, fabric_automation_t automation, unsigned device,
                         SemaphoreHandle_t fired)
 {
@@ -141,7 +151,7 @@ void test_inflight_edit(fabric_manager *manager, fabric_automation_t automation,
         return ESP_OK;
     };
     {
-        data_model::lock_guard lock(manager->state_mutex);
+        fabric::lock_guard lock(manager->state_mutex);
         target->adapter = &adapter;
     }
     const auto save = [&](unsigned slot, const char *title, const char *source) {
@@ -150,7 +160,7 @@ void test_inflight_edit(fabric_manager *manager, fabric_automation_t automation,
             definition, sizeof(definition),
             R"({"enabled":true,"title":"%s","when":{"device":%u,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"%s"})",
             title, device, source);
-        ESP_ERROR_CHECK(fabric_automation_save(automation, slot, definition, diagnostic, sizeof(diagnostic)));
+        ESP_ERROR_CHECK(write_rule(automation, slot, definition, diagnostic, sizeof(diagnostic)));
     };
     const auto observed = [&](const char *needle) {
         for (int i = 0; i < 100; ++i) {
@@ -185,7 +195,7 @@ void test_inflight_edit(fabric_manager *manager, fabric_automation_t automation,
     assert(xSemaphoreTake(fired, pdMS_TO_TICKS(500)) == pdTRUE);
     assert(observed("replacement"));
     {
-        data_model::lock_guard lock(manager->state_mutex);
+        fabric::lock_guard lock(manager->state_mutex);
         target->adapter = original;
     }
     vSemaphoreDelete(entered);
@@ -278,28 +288,28 @@ extern "C" void app_main()
     auto sample = [&](uint32_t cluster, uint32_t attr, int16_t v, esp_err_t result = ESP_OK) {
         data_model::report_begin(nullptr, node, false, &manager);
         emit(&manager, cluster, attr, false, v);
-        data_model::report_end(nullptr, node, result, false, &manager);
+        data_model::report_end(nullptr, node, result, &manager);
     };
-    assert(manager.activity.count == 1); // Pressure changed to 998 before the second snapshot.
+    assert(manager.activity.ring.count == 1); // Pressure changed to 998 before the second snapshot.
     observed = {};
     sample(0x402, 0, 2152); // Native hundredths differ, public tenths do not.
     sample(0x45, 0, true, ESP_FAIL);
     sample(0x45, 0, false);
-    assert(manager.activity.count == 1 && !observed.views);
+    assert(manager.activity.ring.count == 1 && !observed.views);
     sample(0x402, 0, 2161);
-    assert(manager.activity.count == 2 && observed.views == (FABRIC_DEVICE_STATE | FABRIC_DEVICE_ACTIVITY));
+    assert(manager.activity.ring.count == 2 && observed.views == (FABRIC_DEVICE_STATE | FABRIC_DEVICE_ACTIVITY));
     auto latest = [&]() -> const device_activity_entry_t & {
         return manager.activity
-            .entries[(manager.activity.next + DEVICE_ACTIVITY_CAPACITY - 1) % DEVICE_ACTIVITY_CAPACITY];
+            .entries[(manager.activity.ring.next + DEVICE_ACTIVITY_CAPACITY - 1) % DEVICE_ACTIVITY_CAPACITY];
     };
     assert(latest().value.number == 21.6 && !strcmp(latest().unit, "celsius"));
     observed = {};
     sample(0x201, 0x16, 3000); // Maximum heating setpoint changes only the available command arguments.
-    assert(manager.activity.count == 2 && observed.views == FABRIC_DEVICE_STATE);
+    assert(manager.activity.ring.count == 2 && observed.views == FABRIC_DEVICE_STATE);
     sample(0x201, 0x12, 2200);
-    assert(manager.activity.count == 3 && !strcmp(latest().property, "heating_setpoint_c"));
+    assert(manager.activity.ring.count == 3 && !strcmp(latest().property, "heating_setpoint_c"));
     sample(0x201, 0x1c, 0);
-    assert(manager.activity.count == 4 && !strcmp(latest().value.text, "off"));
+    assert(manager.activity.ring.count == 4 && !strcmp(latest().value.text, "off"));
     // A full-state reader can finish encoding its original view after a topology replacement.
     data_model::device_set snapshot{};
     ESP_ERROR_CHECK(data_model::model::snapshot(manager.set, &snapshot));
@@ -313,7 +323,7 @@ extern "C" void app_main()
     emit(&manager, 0x001d, 1, true, 0);
     emit(&manager, 0x201, 0, false, 1800);
     emit(&manager, pressure, 0, false, 998);
-    data_model::report_end(nullptr, node, ESP_OK, true, &manager);
+    data_model::report_end(nullptr, node, ESP_OK, &manager);
     observed = {};
     char *old_state = data_model::json::devices(snapshot, FABRIC_DEVICE_STATE), *new_state = nullptr;
     ESP_ERROR_CHECK(fabric_manager_devices_json(&manager, FABRIC_DEVICE_STATE, &new_state));
@@ -324,7 +334,7 @@ extern "C" void app_main()
     data_model::model::free(&snapshot);
     sample(0x201, 0x12, 2300);
     sample(0x45, 0, false);
-    assert(manager.activity.count == 4 && observed.views == FABRIC_DEVICE_STATE);
+    assert(manager.activity.ring.count == 4 && observed.views == FABRIC_DEVICE_STATE);
     const timeval no_clock = {};
     assert(settimeofday(&no_clock, nullptr) == 0);
     for (int i = 0; i < DEVICE_ACTIVITY_CAPACITY + 2; ++i) sample(0x45, 0, i % 2 == 0);
@@ -360,7 +370,7 @@ extern "C" void app_main()
             const int64_t start_us = esp_timer_get_time();
             data_model::report_begin(nullptr, node, false, &manager);
             emit(&manager, cluster, 0, false, 2000 + (i % 2) * 10);
-            data_model::report_end(nullptr, node, ESP_OK, false, &manager);
+            data_model::report_end(nullptr, node, ESP_OK, &manager);
             elapsed += esp_timer_get_time() - start_us;
             size_t low = heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM);
             if (start_free > low && start_free - low > peak)
@@ -374,6 +384,7 @@ extern "C" void app_main()
     ESP_LOGI("contract", "PASS: device activity, baseline, filtering and bounded retention");
     fabric_manager_remove_signal(&manager, signal, &observed);
 #if CONFIG_FABRIC_AUTOMATION
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
     auto fired = xSemaphoreCreateBinary();
     assert(fired);
     static const fabric_automation_arg_t fields[] = {{"fail", FABRIC_AUTOMATION_ARG_BOOLEAN}};
@@ -383,10 +394,10 @@ extern "C" void app_main()
         xSemaphoreGive(static_cast<SemaphoreHandle_t>(ctx));
         return ESP_OK;
     };
-    const fabric_automation_hook_t actions[] = {{"record", "Record an event", nullptr, 0, enqueue, fired},
-                                                {"try_record", "Test queue rejection", fields, 1, enqueue, fired}};
+    const fabric_local_action_t actions[] = {{"record", "Record an event", nullptr, 0, enqueue, fired},
+                                             {"try_record", "Test queue rejection", fields, 1, enqueue, fired}};
     fabric_automation_t automation;
-    const fabric_automation_hook_t duplicate[] = {actions[0], actions[0]};
+    const fabric_local_action_t duplicate[] = {actions[0], actions[0]};
     assert(fabric_automation_init(&manager, duplicate, 2, &automation) == ESP_ERR_INVALID_ARG);
     ESP_ERROR_CHECK(fabric_automation_init(&manager, actions, 2, &automation));
     char body[768], why[120];
@@ -394,26 +405,41 @@ extern "C" void app_main()
         body, sizeof(body),
         R"rule({"enabled":true,"when":{"device":%lu,"endpoint":1,"cluster":"boolean_state","property":"state"},"source":"if event.current and not event.previous and matter.get_property(%lu,1,'pressure_measurement','pressure_hpa') < 1000 then automation.invoke_local('record',{}) end"})rule",
         (unsigned long)id, (unsigned long)id);
-    ESP_ERROR_CHECK(fabric_automation_save(automation, 1, body, why, sizeof(why)));
+    ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     fabric_automation_close(automation);
     ESP_ERROR_CHECK(fabric_automation_init(&manager, actions, 2, &automation)); // restored rule
+    const auto stale = versions[0];
+    ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
+    fabric_rule_version_t rejected{};
+    assert(fabric_automation_write(automation, stale, nullptr, &rejected, why, sizeof(why)) == ESP_ERR_INVALID_STATE);
+
+    char *listed = nullptr;
+    ESP_ERROR_CHECK(fabric_automation_list(automation, &listed));
+    cJSON *saved_rules = cJSON_Parse(listed);
+    free(listed);
+    const cJSON *saved = cJSON_GetArrayItem(saved_rules, 0);
+    assert(cJSON_GetArraySize(saved_rules) == 1 && cJSON_GetObjectItem(saved, "rule_id")->valueint == versions[0].id &&
+           cJSON_GetObjectItem(saved, "revision")->valueint == versions[0].revision);
+    cJSON_Delete(saved_rules);
     // Load never executes actions. Invalid replacements leave the live rule intact.
     char *code = strstr(body, "if event.current");
     assert(code);
     code[0] = '!';
-    assert(fabric_automation_save(automation, 1, body, why, sizeof(why)) != ESP_OK);
+    assert(write_rule(automation, 1, body, why, sizeof(why)) != ESP_OK);
     assert(xSemaphoreTake(fired, pdMS_TO_TICKS(100)) == pdFALSE); // baseline does not fire
     data_model::report_begin(nullptr, node, false, &manager);
     emit(&manager, 0x45, 0, false, 1);
-    data_model::report_end(nullptr, node, ESP_OK, false, &manager);
+    data_model::report_end(nullptr, node, ESP_OK, &manager);
     assert(xSemaphoreTake(fired, pdMS_TO_TICKS(2000)) == pdTRUE);
-    ESP_ERROR_CHECK(fabric_automation_save(automation, 1, nullptr, why, sizeof(why)));
+    ESP_ERROR_CHECK(write_rule(automation, 1, nullptr, why, sizeof(why)));
     char typed[880];
     snprintf(
         typed, sizeof(typed),
         R"({"enabled":true,"when":{"device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"editor":{"note":"opaque draft"},"source":"if event.previous>1000 or event.current<=1000 then return end; automation.invoke_local('record',{}); if event.current>=1050 then automation.skip('pressure_hpa < 1050',event.current) end"})",
         (unsigned long)id);
-    ESP_ERROR_CHECK(fabric_automation_save(automation, 1, typed, why, sizeof(why)));
+    ESP_ERROR_CHECK(write_rule(automation, 1, typed, why, sizeof(why)));
+    assert(fabric_automation_write(automation, stale, nullptr, &rejected, why, sizeof(why)) != ESP_OK);
+    assert(versions[0].id != stale.id);
     vTaskDelay(pdMS_TO_TICKS(200));
     const auto check = [&](int16_t pressure_value, bool expected) {
         update(&manager, pressure_value);
@@ -442,60 +468,60 @@ extern "C" void app_main()
     char *invalid = strstr(typed, "if event.previous");
     assert(invalid);
     *invalid = '!';
-    assert(fabric_automation_save(automation, 1, typed, why, sizeof(why)) != ESP_OK);
+    assert(write_rule(automation, 1, typed, why, sizeof(why)) != ESP_OK);
     check(990, false);
     check(1040, true); // Bad edit did not replace the rule.
     snprintf(
         body, sizeof(body),
         R"rule({"enabled":true,"when":{"device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"for i=1,9 do automation.invoke_local('record',{}) end"})rule",
         (unsigned long)id);
-    ESP_ERROR_CHECK(fabric_automation_save(automation, 1, body, why, sizeof(why)));
+    ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     vTaskDelay(pdMS_TO_TICKS(200));
     check(1060, false); // Failing after requesting an action must not submit even the first action.
     char *state = nullptr;
-    ESP_ERROR_CHECK(fabric_automation_list(automation, &state));
+    ESP_ERROR_CHECK(fabric_automation_runs(automation, 0, &state));
     assert(strstr(state, "at most eight"));
     cJSON_free(state);
     snprintf(
         body, sizeof(body),
         R"rule({"enabled":true,"when":{"device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"automation.invoke_local('record',{}); automation.delay(1); automation.invoke_local('record',{})"})rule",
         (unsigned long)id);
-    ESP_ERROR_CHECK(fabric_automation_save(automation, 1, body, why, sizeof(why)));
+    ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     vTaskDelay(pdMS_TO_TICKS(80));
     check(1061, true);
     check(1062, false); // Retrigger during the delay is consumed, not queued.
     assert(xSemaphoreTake(fired, pdMS_TO_TICKS(1200)) == pdTRUE);
     check(1063, true);
-    ESP_ERROR_CHECK(fabric_automation_save(automation, 1, nullptr, why, sizeof(why)));
+    ESP_ERROR_CHECK(write_rule(automation, 1, nullptr, why, sizeof(why)));
     assert(xSemaphoreTake(fired, pdMS_TO_TICKS(1200)) == pdFALSE); // Cancel unsent step
     // A failing first step cancels the next. A sleeping rule in slot 2 cannot stall slot 1.
     snprintf(
         body, sizeof(body),
         R"rule({"enabled":true,"when":{"device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"automation.delay(60); automation.invoke_local('record',{})"})rule",
         (unsigned long)id);
-    ESP_ERROR_CHECK(fabric_automation_save(automation, 2, body, why, sizeof(why)));
+    ESP_ERROR_CHECK(write_rule(automation, 2, body, why, sizeof(why)));
     vTaskDelay(pdMS_TO_TICKS(50));
     check(1064, false);
     snprintf(
         body, sizeof(body),
         R"rule({"enabled":true,"when":{"device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"automation.invoke_local('try_record',{fail=event.current==1065});automation.invoke_local('record',{})"})rule",
         (unsigned long)id);
-    ESP_ERROR_CHECK(fabric_automation_save(automation, 1, body, why, sizeof(why)));
+    ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     vTaskDelay(pdMS_TO_TICKS(50));
     check(1065, false);
     expect_terminal("failed", "Step 1: try_record: ESP_ERR_TIMEOUT");
-    ESP_ERROR_CHECK(fabric_automation_list(automation, &state));
+    ESP_ERROR_CHECK(fabric_automation_runs(automation, 0, &state));
     assert(strstr(state, "ESP_ERR_TIMEOUT"));
     free(state);
     check(1066, true);
     xSemaphoreTake(fired, pdMS_TO_TICKS(100));
-    ESP_ERROR_CHECK(fabric_automation_save(automation, 2, nullptr, why, sizeof(why)));
+    ESP_ERROR_CHECK(write_rule(automation, 2, nullptr, why, sizeof(why)));
     // Unconfigured weather and an unsynchronized clock must not suppress an independent property trigger.
     snprintf(
         body, sizeof(body),
         R"rule({"enabled":true,"independent":true,"when":[{"name":"p","device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},{"name":"t","weather":"temperature_c"},{"name":"clock","clock":"minute"}],"source":"if event.previous.p and event.current.p > event.previous.p and event.current.t==nil and event.current.clock==nil then automation.invoke_local('record',{}) end"})rule",
         (unsigned long)id);
-    ESP_ERROR_CHECK(fabric_automation_save(automation, 1, body, why, sizeof(why)));
+    ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     assert(xSemaphoreTake(fired, pdMS_TO_TICKS(150)) == pdFALSE);
     check(1068, true);
     // Set only the emulator clock. A plausible wall time is not proof of synchronization.
@@ -507,13 +533,13 @@ extern "C" void app_main()
         body, sizeof(body),
         R"rule({"enabled":true,"when":{"device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"local t=automation.local_time(); if t==nil then return 'unsynced' end; if t.weekday==5 and t.hour==19 and t.minute==45 then automation.invoke_local('record',{}) end"})rule",
         (unsigned long)id);
-    ESP_ERROR_CHECK(fabric_automation_save(automation, 1, body, why, sizeof(why)));
+    ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     vTaskDelay(pdMS_TO_TICKS(200));
     check(1070, false);
-    ESP_ERROR_CHECK(fabric_automation_list(automation, &state));
-    assert(strstr(state, "\"diagnostic\":\"unsynced\""));
+    ESP_ERROR_CHECK(fabric_automation_runs(automation, 0, &state));
+    assert(strstr(state, "\"reason\":\"unsynced\""));
     cJSON_free(state);
-    fabric_automation_clock_synchronized(automation);
+    ESP_ERROR_CHECK(esp_event_post(NETIF_SNTP_EVENT, NETIF_SNTP_TIME_SYNC, nullptr, 0, portMAX_DELAY));
     assert(xSemaphoreTake(fired, pdMS_TO_TICKS(250)) == pdFALSE);
     check(1080, true);
     ESP_ERROR_CHECK(fabric_manager_activity_json(&manager, &activity_json));
@@ -532,12 +558,12 @@ extern "C" void app_main()
         body, sizeof(body),
         R"rule({"enabled":true,"when":[{"name":"pressure","device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},{"name":"clock","clock":"minute"}],"source":"local function ready(s) return s.pressure>1000 and s.clock.weekday==5 and s.clock.hour>=20 and s.clock.hour<22 end; if ready(event.current) and not ready(event.previous) then automation.invoke_local('record',{}) end"})rule",
         (unsigned long)id);
-    ESP_ERROR_CHECK(fabric_automation_save(automation, 1, body, why, sizeof(why)));
+    ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     assert(xSemaphoreTake(fired, pdMS_TO_TICKS(150)) == pdFALSE);
     assert(xSemaphoreTake(fired, pdMS_TO_TICKS(2000)) == pdTRUE); // no property report
     // Advance within the same minute: resync must re-arm the wait but not fire an action.
     near_boundary(friday.tv_sec + 959);
-    fabric_automation_clock_synchronized(automation);
+    ESP_ERROR_CHECK(esp_event_post(NETIF_SNTP_EVENT, NETIF_SNTP_TIME_SYNC, nullptr, 0, portMAX_DELAY));
     assert(xSemaphoreTake(fired, pdMS_TO_TICKS(1300)) == pdFALSE); // 20:01, still inside
     check(999, false);
     check(1013, true); // the property can also make the joint test become true
@@ -547,7 +573,7 @@ extern "C" void app_main()
         body, sizeof(body),
         R"rule({"enabled":true,"when":[{"name":"p","device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},{"name":"clock","clock":"minute"}],"source":"local now=event.current.clock; if now.weekday==5 and now.hour*60+now.minute==1202 and event.previous.clock.minute~=now.minute and event.current.p>1000 then automation.invoke_local('record',{}) end"})rule",
         (unsigned long)id);
-    ESP_ERROR_CHECK(fabric_automation_save(automation, 1, body, why, sizeof(why)));
+    ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     assert(xSemaphoreTake(fired, pdMS_TO_TICKS(180)) == pdFALSE);
     assert(xSemaphoreTake(fired, pdMS_TO_TICKS(1800)) == pdTRUE);
     check(999, false);
@@ -557,7 +583,7 @@ extern "C" void app_main()
         body, sizeof(body),
         R"rule({"enabled":true,"when":{"device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"local v=automation.local_time(); if v.weekday~=5 or v.hour~=20 or v.minute~=2 then return automation.skip('outside Friday window') end; automation.invoke_local('record',{})"})rule",
         (unsigned long)id);
-    ESP_ERROR_CHECK(fabric_automation_save(automation, 1, body, why, sizeof(why)));
+    ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     vTaskDelay(pdMS_TO_TICKS(80));
     check(1013, true);
     // Two properties in one committed report must not expose an intermediate combination.
@@ -565,20 +591,20 @@ extern "C" void app_main()
         body, sizeof(body),
         R"rule({"enabled":true,"when":[{"name":"pressure","device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},{"name":"open","device":%lu,"endpoint":1,"cluster":"boolean_state","property":"state"}],"source":"local p,c=event.previous,event.current; if p.open and p.pressure==1013 and not c.open and c.pressure==901 then automation.invoke_local('record',{}) end"})rule",
         (unsigned long)id, (unsigned long)id);
-    ESP_ERROR_CHECK(fabric_automation_save(automation, 1, body, why, sizeof(why)));
+    ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     vTaskDelay(pdMS_TO_TICKS(100));
     data_model::report_begin(nullptr, node, false, &manager);
     emit(&manager, 0x403, 0, false, 901);
     emit(&manager, 0x45, 0, false, 0);
-    data_model::report_end(nullptr, node, ESP_OK, false, &manager);
+    data_model::report_end(nullptr, node, ESP_OK, &manager);
     assert(xSemaphoreTake(fired, pdMS_TO_TICKS(500)) == pdTRUE);
-    ESP_ERROR_CHECK(fabric_automation_save(automation, 1, nullptr, why, sizeof(why)));
+    ESP_ERROR_CHECK(write_rule(automation, 1, nullptr, why, sizeof(why)));
     // Keep one run sleeping while the other slot completes more than the entire history.
     snprintf(
         body, sizeof(body),
         R"rule({"enabled":true,"when":{"device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"automation.delay(60)"})rule",
         (unsigned long)id);
-    ESP_ERROR_CHECK(fabric_automation_save(automation, 2, body, why, sizeof(why)));
+    ESP_ERROR_CHECK(write_rule(automation, 2, body, why, sizeof(why)));
     vTaskDelay(pdMS_TO_TICKS(60));
     static SemaphoreHandle_t notifications;
     notifications = xSemaphoreCreateCounting(255, 0);
@@ -601,9 +627,9 @@ extern "C" void app_main()
         body, sizeof(body),
         R"rule({"enabled":true,"when":{"device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"automation.invoke_local('record',{})"})rule",
         (unsigned long)id);
-    ESP_ERROR_CHECK(fabric_automation_save(automation, 1, body, why, sizeof(why)));
+    ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     vTaskDelay(pdMS_TO_TICKS(60));
-    constexpr int capacity = CONFIG_FABRIC_AUTOMATION_ACTIVITY_CAPACITY;
+    constexpr int capacity = CONFIG_FABRIC_AUTOMATION_RUN_HISTORY_CAPACITY;
     for (int i = 0; i < capacity + 2; i++) check(930 + i, true);
     ESP_ERROR_CHECK(fabric_automation_runs(automation, 0, &json));
     index = cJSON_Parse(json);
@@ -612,13 +638,14 @@ extern "C" void app_main()
     assert(cJSON_GetObjectItem(index, "capacity")->valueint == capacity);
     assert(uxSemaphoreGetCount(notifications) == capacity + 2);
     assert(cJSON_GetArraySize(finished) == capacity);
+
     assert(cJSON_GetObjectItem(cJSON_GetArrayItem(finished, 0), "id")->valueint == sleeping + capacity + 2);
     assert(cJSON_GetObjectItem(cJSON_GetArrayItem(finished, capacity - 1), "id")->valueint == sleeping + 3);
     cJSON_Delete(index);
     assert(fabric_automation_runs(automation, sleeping + 1, &json) == ESP_ERR_NOT_FOUND);
     assert(fabric_automation_runs(automation, sleeping, &json) == ESP_ERR_NOT_FOUND);
     near_boundary(friday.tv_sec + 86400); // A wall-clock jump must not stretch an active run.
-    ESP_ERROR_CHECK(fabric_automation_save(automation, 2, nullptr, why, sizeof(why)));
+    ESP_ERROR_CHECK(write_rule(automation, 2, nullptr, why, sizeof(why)));
     ESP_ERROR_CHECK(fabric_automation_runs(automation, sleeping, &json));
     assert(strstr(json, "cancelled"));
     cJSON *cancelled = cJSON_Parse(json);
@@ -652,11 +679,11 @@ extern "C" void app_main()
     assert(oversized);
     memset(oversized, 'x', 3073);
     oversized[3073] = 0;
-    ESP_ERROR_CHECK(nvs_set_str(rules, "r2", oversized));
+    ESP_ERROR_CHECK(nvs_set_str(rules, "r32", oversized));
     free(oversized);
     ESP_ERROR_CHECK(nvs_commit(rules));
     assert(fabric_automation_init(&manager, actions, 2, &automation) == ESP_ERR_INVALID_SIZE);
-    ESP_ERROR_CHECK(nvs_erase_key(rules, "r2"));
+    ESP_ERROR_CHECK(nvs_erase_key(rules, "r32"));
     ESP_ERROR_CHECK(nvs_commit(rules));
     nvs_close(rules);
     vSemaphoreDelete(notifications);
@@ -671,7 +698,7 @@ extern "C" void app_main()
         emit(&manager, 0x45, 0, false, 0, ep);
     }
     observed = {};
-    data_model::report_end(nullptr, node, ESP_OK, true, &manager);
+    data_model::report_end(nullptr, node, ESP_OK, &manager);
     assert(manager.set.device_count == 2 && observed.devices == UINT32_MAX);
     uint32_t hints[2] = {};
     for (size_t i = 0; i < manager.set.device_count; ++i) {
@@ -685,13 +712,13 @@ extern "C" void app_main()
     emit(&manager, 0x45, 0, false, 1, 1);
     emit(&manager, 0x45, 0, false, 0, 2); // Reported, but unchanged.
     assert(observed.calls == 0);
-    data_model::report_end(nullptr, node, ESP_OK, false, &manager);
+    data_model::report_end(nullptr, node, ESP_OK, &manager);
     assert(observed.calls == 1 && observed.devices == hints[0]);
     observed = {};
     data_model::report_begin(nullptr, node, false, &manager);
     emit(&manager, 0x45, 0, false, 0, 1);
     emit(&manager, 0x45, 0, false, 1, 2);
-    data_model::report_end(nullptr, node, ESP_OK, false, &manager);
+    data_model::report_end(nullptr, node, ESP_OK, &manager);
     assert(observed.calls == 1 && observed.devices == (hints[0] | hints[1]));
     fabric_manager_remove_signal(&manager, signal, &observed);
     ESP_LOGI("contract", "PASS: pressure, atomic discard, scalar reads and automation");

@@ -1,10 +1,10 @@
 #include "cJSON.h"
-#include "esp_check.h"
 #include "esp_app_desc.h"
+#include "esp_check.h"
 #include "esp_chip_info.h"
 #include "esp_heap_caps.h"
-#include "esp_idf_version.h"
 #include "esp_http_server.h"
+#include "esp_idf_version.h"
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "fabric_http.h"
@@ -19,15 +19,15 @@ static fabric_core_handle_t core;
 static fabric_manager_handle_t manager;
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 typedef struct {
-    bool pending;
+    enum { IDLE, PENDING, FINISHED } phase;
     esp_err_t result;
-    bool used;
+
 } operation_t;
 static operation_t membership, control;
 
 static const char *state(operation_t op)
 {
-    return !op.used ? "idle" : op.pending ? "pending" : esp_err_to_name(op.result);
+    return op.phase == IDLE ? "idle" : op.phase == PENDING ? "pending" : esp_err_to_name(op.result);
 }
 
 char *http_status_json(void)
@@ -60,7 +60,7 @@ static void completed(void *ctx, esp_err_t error)
 {
     operation_t *op = ctx;
     portENTER_CRITICAL(&lock);
-    op->pending = false;
+    op->phase = FINISHED;
     op->result = error;
     portEXIT_CRITICAL(&lock);
     fabric_http_status_changed();
@@ -89,9 +89,9 @@ esp_err_t http_submit_control(const char *route, const cJSON *obj)
         return fabric_core_cancel_commissioning(core);
     operation_t *op = strcmp(route, "/action") == 0 ? &control : &membership;
     portENTER_CRITICAL(&lock);
-    bool busy = op->pending;
+    bool busy = op->phase == PENDING;
     if (!busy)
-        *op = (operation_t){.used = true, .pending = true};
+        op->phase = PENDING;
     portEXIT_CRITICAL(&lock);
     if (busy)
         return ESP_ERR_INVALID_STATE;
@@ -120,11 +120,7 @@ esp_err_t http_submit_control(const char *route, const cJSON *obj)
         }
     }
     if (err != ESP_OK) {
-        portENTER_CRITICAL(&lock);
-        op->result = err;
-        op->pending = false;
-        portEXIT_CRITICAL(&lock);
-        fabric_http_status_changed();
+        completed(op, err);
         return err;
     }
     return ESP_OK;

@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "private/json.h"
-#include "private/manager.h"
+#include "manager/manager.h"
 
 #include <cmath>
 #include <cstdio>
@@ -60,46 +60,6 @@ cJSON *encode(const cluster_adapter &adapter, const cluster_state &state)
     return object;
 }
 
-// Temporary encodings need only their children on the heap, not a serialized envelope.
-struct comparison_view {
-    cJSON properties{}, actions{};
-    comparison_view() { properties.type = actions.type = cJSON_Object; }
-    ~comparison_view()
-    {
-        cJSON_Delete(properties.child);
-        cJSON_Delete(actions.child);
-    }
-    comparison_view(const comparison_view &) = delete;
-    comparison_view &operator=(const comparison_view &) = delete;
-};
-} // namespace
-
-unsigned record_public_changes(device_activity_t *activity, uint32_t device_id, uint16_t endpoint_id,
-                               const cluster_adapter &adapter, const cluster_state &before, const cluster_state &after)
-{
-    comparison_view previous, current;
-    if (adapter.encode_json(&before, &previous.properties, &previous.actions) != ESP_OK ||
-        adapter.encode_json(&after, &current.properties, &current.actions) != ESP_OK)
-        return FABRIC_DEVICE_STATE; // Keep state authoritative; readers can refresh.
-    if (cJSON_Compare(&previous.properties, &current.properties, true) &&
-        cJSON_Compare(&previous.actions, &current.actions, true))
-        return 0;
-    unsigned views = FABRIC_DEVICE_STATE; // Includes changed schema, available properties and command arguments.
-    const cJSON *p;
-    cJSON_ArrayForEach(p, &current.properties)
-    {
-        const cJSON *old_value = cJSON_GetObjectItemCaseSensitive(
-            cJSON_GetObjectItemCaseSensitive(&previous.properties, p->string), "value");
-        const cJSON *value = cJSON_GetObjectItemCaseSensitive(p, "value");
-        if (!old_value || cJSON_IsNull(old_value) || !value || cJSON_Compare(old_value, value, true))
-            continue;
-        device_activity_append(activity, device_id, endpoint_id, adapter.key, p);
-        views |= FABRIC_DEVICE_ACTIVITY;
-    }
-    return views;
-}
-
-namespace {
 void id_key(fabric_json_output_t *out, uint32_t id)
 {
     char key[16];

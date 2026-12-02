@@ -1,30 +1,27 @@
 #include <cstdlib>
-#include "private/clock.h"
+#include "manager/manager.h"
+#include "private/lock_guard.h"
 #include "private/json.h"
-#include "private/manager.h"
 #include "private/utf8.h"
+#include "private/wall_time.h"
 
 // Called under the manager lock. Only normalized public scalars reach the ring.
 void device_activity_append(device_activity_t *activity, uint32_t device, uint16_t endpoint, const char *cluster,
-                            const cJSON *property)
+                            const data_model::property_value &property)
 {
-    const cJSON *value = cJSON_GetObjectItemCaseSensitive(property, "value");
-    auto &row = activity->entries[activity->next];
+    auto &row = activity->entries[ring_append_index(&activity->ring, DEVICE_ACTIVITY_CAPACITY)];
     row = {};
     row.wall_ms = fabric_wall_time_ms();
     row.cluster = cluster;
     row.device = device;
     row.endpoint = endpoint;
-    row.property = property->string;
-    row.unit = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(property, "unit"));
-    row.type = value->type & 0xff;
-    if (cJSON_IsNumber(value))
-        row.value.number = value->valuedouble;
-    if (cJSON_IsString(value))
-        row.truncated = fabric_utf8_copy(row.value.text, sizeof(row.value.text), value->valuestring);
-    activity->next = (activity->next + 1) % DEVICE_ACTIVITY_CAPACITY;
-    if (activity->count < DEVICE_ACTIVITY_CAPACITY)
-        ++activity->count;
+    row.property = property.name;
+    row.unit = property.unit;
+    row.type = static_cast<uint8_t>(property.type);
+    if (property.type == data_model::property_type::text)
+        row.truncated = fabric_utf8_copy(row.value.text, sizeof(row.value.text), property.text);
+    else
+        row.value.number = property.number;
 }
 
 static void write_row(fabric_json_output_t *out, const device_activity_entry_t &e)
@@ -38,18 +35,15 @@ static void write_row(fabric_json_output_t *out, const device_activity_entry_t &
     fabric_json_raw(out, ",\"property\":");
     fabric_json_string(out, e.property);
     fabric_json_raw(out, ",\"current\":");
-    switch (e.type) {
-    case cJSON_Number:
+    switch (static_cast<data_model::property_type>(e.type)) {
+    case data_model::property_type::number:
         fabric_json_number(out, e.value.number);
         break;
-    case cJSON_String:
+    case data_model::property_type::text:
         fabric_json_string(out, e.value.text);
         break;
-    case cJSON_True:
-        fabric_json_raw(out, "true");
-        break;
-    case cJSON_False:
-        fabric_json_raw(out, "false");
+    case data_model::property_type::boolean:
+        fabric_json_raw(out, e.value.number ? "true" : "false");
         break;
     default:
         fabric_json_raw(out, "null");
@@ -70,21 +64,27 @@ esp_err_t fabric_manager_activity_json(fabric_manager_handle_t manager, char **o
     if (!manager || !out)
         return ESP_ERR_INVALID_ARG;
     *out = nullptr;
-    auto *snapshot = static_cast<device_activity_t *>(fabric_malloc(sizeof(device_activity_t)));
-    if (!snapshot)
-        return ESP_ERR_NO_MEM;
+    unsigned count;
+    device_activity_entry_t *snapshot = nullptr;
     {
-        data_model::lock_guard lock(manager->state_mutex);
-        *snapshot = manager->activity;
+        fabric::lock_guard lock(manager->state_mutex);
+        const auto &history = manager->activity;
+        count = history.ring.count;
+        if (count) {
+            snapshot = static_cast<device_activity_entry_t *>(fabric_malloc(count * sizeof(*snapshot)));
+            if (!snapshot)
+                return ESP_ERR_NO_MEM;
+            for (unsigned i = 0; i < count; i++)
+                snapshot[i] = history.entries[ring_newest_index(&history.ring, DEVICE_ACTIVITY_CAPACITY, i)];
+        }
     }
     fabric_json_output_t json;
-    fabric_json_begin(&json, 16 + 160 * snapshot->count);
+    fabric_json_begin(&json, 16 + 160 * count);
     fabric_json_raw(&json, "[");
-    for (unsigned i = 0; json.data && i < snapshot->count; ++i) {
+    for (unsigned i = 0; json.data && i < count; ++i) {
         if (i)
             fabric_json_raw(&json, ",");
-        write_row(&json,
-                  snapshot->entries[(snapshot->next + DEVICE_ACTIVITY_CAPACITY - 1 - i) % DEVICE_ACTIVITY_CAPACITY]);
+        write_row(&json, snapshot[i]);
     }
     fabric_json_raw(&json, "]");
     free(snapshot);

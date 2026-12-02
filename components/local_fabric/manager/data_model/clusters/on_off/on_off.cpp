@@ -30,12 +30,17 @@ CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader,
     return CHIP_NO_ERROR;
 }
 
+property_value property(const cluster_state &s, unsigned)
+{
+    return boolean_property(s, "on");
+}
 esp_err_t encode_json(const data_model::cluster_state *storage, cJSON *properties, cJSON *actions)
 {
-    const auto &current = *reinterpret_cast<const state *>(storage->bytes);
-    ESP_RETURN_ON_ERROR(json::add_property(properties, "on", "boolean",
-                                           current.reported ? cJSON_CreateBool(current.value) : cJSON_CreateNull()),
-                        "on_off", "encode property");
+    const auto v = property(*storage, 0);
+    ESP_RETURN_ON_ERROR(
+        json::add_property(properties, v.name, "boolean",
+                           v.type == property_type::boolean ? cJSON_CreateBool(v.number != 0) : cJSON_CreateNull()),
+        "on_off", "encode property");
     if (!actions)
         return ESP_OK;
     cJSON *arguments = json::add_action(actions, "set");
@@ -72,6 +77,7 @@ const data_model::cluster_adapter adapter = {
     .decode_attribute = decode_attribute,
     .encode_json = encode_json,
     .invoke_action = invoke_action,
+    .property = property,
 };
 
 } // namespace data_model::clusters::on_off

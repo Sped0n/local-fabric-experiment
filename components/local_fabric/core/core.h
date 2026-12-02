@@ -47,15 +47,14 @@ struct core_model_listener {
     /** Called when the subscription is lost or stopped. A committed snapshot brings the node online. */
     void (*node_offline)(fabric_core_handle_t core, uint64_t node_id, void *user_ctx);
     /** Opens one report transaction for the given node. */
-    void (*report_begin)(fabric_core_handle_t core, uint64_t node_id, bool priming, void *user_ctx);
+    void (*report_begin)(fabric_core_handle_t core, uint64_t node_id, bool initial_report, void *user_ctx);
     /** Delivers one raw TLV attribute in the corresponding node report. */
     void (*attribute_reported)(fabric_core_handle_t core, const core_attribute_report *report, void *user_ctx);
     /**
      * Closes the active report transaction. snapshot_complete is true for the
-     * priming wildcard report after a subscription starts or resubscribes.
+     * initial_report wildcard report after a subscription starts or resubscribes.
      */
-    void (*report_end)(fabric_core_handle_t core, uint64_t node_id, esp_err_t error, bool snapshot_complete,
-                       void *user_ctx);
+    esp_err_t (*report_end)(fabric_core_handle_t core, uint64_t node_id, esp_err_t error, void *user_ctx);
     void *user_ctx; /**< Opaque context; NULL is valid. */
 };
 

@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-#include "private/core.h"
+#include "core/core.h"
 #include "private/alloc.h"
 
 #include "cJSON.h"
@@ -26,7 +26,8 @@ namespace {
 
 namespace client = esp_matter::client;
 
-template <typename... Outputs> class core_operation {
+template <typename... Outputs>
+class core_operation {
     using callback = void (*)(void *, esp_err_t, Outputs...);
 
 public:
@@ -300,8 +301,8 @@ private:
 
 class remove_operation final : public status_operation {
 public:
-    remove_operation(fabric_core_handle_t core, uint64_t node_id, bool force,
-                     fabric_core_completion_cb_t completion_cb, void *user_ctx)
+    remove_operation(fabric_core_handle_t core, uint64_t node_id, bool force, fabric_core_completion_cb_t completion_cb,
+                     void *user_ctx)
         : status_operation(core, node_id, completion_cb, user_ctx)
         , force(force)
     {

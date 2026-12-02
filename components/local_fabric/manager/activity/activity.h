@@ -1,7 +1,8 @@
 #pragma once
-#include "cJSON.h"
 #include "fabric_manager.h"
 #include "sdkconfig.h"
+#include "manager/data_model/property.h"
+#include "private/ring.h"
 
 #define DEVICE_ACTIVITY_CAPACITY CONFIG_FABRIC_DEVICE_ACTIVITY_CAPACITY
 // Schema strings have static adapter lifetime. Device-reported values are owned.
@@ -19,7 +20,7 @@ typedef struct {
 } device_activity_entry_t;
 typedef struct {
     device_activity_entry_t entries[DEVICE_ACTIVITY_CAPACITY];
-    unsigned next, count;
+    ring_index_t ring;
 } device_activity_t;
 void device_activity_append(device_activity_t *activity, uint32_t device, uint16_t endpoint, const char *cluster,
-                            const cJSON *property);
+                            const data_model::property_value &property);

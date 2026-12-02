@@ -3,8 +3,9 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-#include "private/manager.h"
-#include "private/properties.h"
+#include "manager/manager.h"
+#include "private/lock_guard.h"
+#include "manager/properties.h"
 
 #include <cassert>
 #include <cstdio>
@@ -73,7 +74,7 @@ void on_node_set_changed(fabric_core_handle_t, void *user_ctx)
     data_model::device_set filtered = {};
     bool changed = false;
     {
-        data_model::lock_guard lock(manager->state_mutex);
+        fabric::lock_guard lock(manager->state_mutex);
         error = data_model::model::retain_nodes(manager, node_ids, node_count, &filtered);
         changed = error == ESP_OK && filtered.device_count != manager->set.device_count;
         if (changed) {
@@ -97,14 +98,14 @@ void on_node_set_changed(fabric_core_handle_t, void *user_ctx)
 void on_node_offline(fabric_core_handle_t, uint64_t node_id, void *user_ctx)
 {
     auto manager = static_cast<fabric_manager_handle_t>(user_ctx);
-    data_model::lock_guard lock(manager->state_mutex);
+    fabric::lock_guard lock(manager->state_mutex);
     uint32_t devices = 0;
     for (size_t index = 0; index < manager->set.device_count; ++index) {
         auto &device = manager->set.devices[index];
         if (device.node_id == node_id && device.online) {
             device.online = false;
-            device.baseline_epoch = ++manager->next_epoch;
-            devices |= data_model::device_hint(device.id);
+            device.baseline_id = ++manager->next_baseline_id;
+            devices |= data_model::device_mask_bit(device.id);
         }
     }
     manager_signal_changes(manager, {FABRIC_DEVICE_STATE, devices});
@@ -114,11 +115,11 @@ void on_node_offline(fabric_core_handle_t, uint64_t node_id, void *user_ctx)
 
 void manager_signal_changes(fabric_manager_handle_t manager, data_model::changes changed)
 {
-    if (!changed.devices)
+    if (!changed.device_mask)
         return;
     for (auto &s : manager->signals)
         if (s.notify)
-            s.notify(s.ctx, changed.views, changed.devices);
+            s.notify(s.ctx, changed.views, changed.device_mask);
 }
 
 esp_err_t fabric_manager_create(fabric_core_handle_t core, fabric_manager_handle_t *out_manager)
@@ -190,7 +191,7 @@ esp_err_t fabric_manager_add_signal(fabric_manager_handle_t m, fabric_change_sig
 {
     if (!m || !signal)
         return ESP_ERR_INVALID_ARG;
-    data_model::lock_guard lock(m->state_mutex);
+    fabric::lock_guard lock(m->state_mutex);
     for (auto &s : m->signals)
         if (!s.notify) {
             s = {signal, ctx};
@@ -200,7 +201,7 @@ esp_err_t fabric_manager_add_signal(fabric_manager_handle_t m, fabric_change_sig
 }
 void fabric_manager_remove_signal(fabric_manager_handle_t m, fabric_change_signal_t signal, void *ctx)
 {
-    data_model::lock_guard lock(m->state_mutex);
+    fabric::lock_guard lock(m->state_mutex);
     for (auto &s : m->signals)
         if (s.notify == signal && s.ctx == ctx)
             s = {};
@@ -234,7 +235,7 @@ esp_err_t encode_property(const property_copy &copy, const char *key, cJSON **ou
 }
 } // namespace
 static esp_err_t read_properties(fabric_manager_handle_t m, const fabric_property_path_t *const *paths, size_t count,
-                                 cJSON **out, uint32_t *epochs, property_copy *copies)
+                                 cJSON **out, uint32_t *baseline_ids, property_copy *copies)
 {
     if (!m || !paths || !out || !count || count > MANAGER_PROPERTY_BATCH_MAX)
         return ESP_ERR_INVALID_ARG;
@@ -242,13 +243,13 @@ static esp_err_t read_properties(fabric_manager_handle_t m, const fabric_propert
         if (!paths[i])
             return ESP_ERR_INVALID_ARG;
     {
-        data_model::lock_guard lock(m->state_mutex);
+        fabric::lock_guard lock(m->state_mutex);
         for (size_t i = 0; i < count; i++) {
             out[i] = nullptr;
             auto *p = paths[i];
             auto *d = find_device(m->set, p->device);
-            if (epochs)
-                epochs[i] = d ? d->baseline_epoch : 0;
+            if (baseline_ids)
+                baseline_ids[i] = d ? d->baseline_id : 0;
             if (!d)
                 continue;
             uint64_t node;
@@ -259,7 +260,24 @@ static esp_err_t read_properties(fabric_manager_handle_t m, const fabric_propert
     for (size_t i = 0; i < count; i++) {
         if (!copies[i].adapter)
             continue;
-        esp_err_t err = encode_property(copies[i], paths[i]->property, &out[i]);
+        esp_err_t err = ESP_OK;
+        if (!baseline_ids)
+            err = encode_property(copies[i], paths[i]->property, &out[i]);
+        else {
+            if (!copies[i].online)
+                continue;
+            for (unsigned j = 0; j < copies[i].adapter->property_count; j++) {
+                auto v = copies[i].adapter->property(copies[i].state, j);
+                if (!v.name || strcmp(v.name, paths[i]->property) || v.type == data_model::property_type::unknown)
+                    continue;
+                out[i] = v.type == data_model::property_type::text ? cJSON_CreateString(v.text)
+                    : v.type == data_model::property_type::boolean ? cJSON_CreateBool(v.number != 0)
+                                                                   : cJSON_CreateNumber(v.number);
+                if (!out[i])
+                    err = ESP_ERR_NO_MEM;
+                break;
+            }
+        }
         if (err != ESP_OK && err != ESP_ERR_NOT_FOUND) {
             for (size_t j = 0; j < count; j++) {
                 cJSON_Delete(out[j]);
@@ -270,11 +288,11 @@ static esp_err_t read_properties(fabric_manager_handle_t m, const fabric_propert
     }
     return ESP_OK;
 }
-esp_err_t manager_read_properties(fabric_manager_handle_t m, const fabric_property_path_t *const *paths, size_t count,
-                                  cJSON **out, uint32_t *epochs)
+esp_err_t manager_read_values(fabric_manager_handle_t m, const fabric_property_path_t *const *paths, size_t count,
+                              cJSON **out, uint32_t *baseline_ids)
 {
     property_copy copies[MANAGER_PROPERTY_BATCH_MAX]{};
-    return read_properties(m, paths, count, out, epochs, copies);
+    return read_properties(m, paths, count, out, baseline_ids, copies);
 }
 esp_err_t fabric_manager_property(fabric_manager_handle_t m, const fabric_property_path_t *p, cJSON **out)
 {
@@ -290,7 +308,7 @@ static esp_err_t full_state_json(fabric_manager_handle_t manager, bool detailed,
     data_model::device_set snapshot{};
     esp_err_t err;
     {
-        data_model::lock_guard lock(manager->state_mutex);
+        fabric::lock_guard lock(manager->state_mutex);
         err = data_model::model::snapshot(manager->set, &snapshot);
     }
     *out = nullptr;
@@ -307,7 +325,7 @@ esp_err_t fabric_manager_devices_json(fabric_manager_handle_t manager, fabric_de
         return ESP_ERR_INVALID_ARG;
     if (view == FABRIC_DEVICE_STATE)
         return full_state_json(manager, false, out);
-    data_model::lock_guard lock(manager->state_mutex);
+    fabric::lock_guard lock(manager->state_mutex);
     *out = data_model::json::devices(manager->set, view);
     return *out ? ESP_OK : ESP_ERR_NO_MEM;
 }
@@ -322,7 +340,7 @@ esp_err_t fabric_manager_list_devices_json(fabric_manager_handle_t manager, char
     ESP_RETURN_ON_FALSE(manager && out_json, ESP_ERR_INVALID_ARG, kTag, "invalid list output");
     *out_json = nullptr;
     {
-        data_model::lock_guard lock(manager->state_mutex);
+        fabric::lock_guard lock(manager->state_mutex);
         *out_json = data_model::json::list(manager->set);
     }
     return *out_json ? ESP_OK : ESP_ERR_NO_MEM;
@@ -335,7 +353,7 @@ esp_err_t fabric_manager_get_device_json(fabric_manager_handle_t manager, fabric
     *out_json = nullptr;
     bool found = false;
     {
-        data_model::lock_guard lock(manager->state_mutex);
+        fabric::lock_guard lock(manager->state_mutex);
         const auto *device = find_device(manager->set, device_id);
         found = device != nullptr;
         if (device)
@@ -361,7 +379,7 @@ esp_err_t fabric_manager_set_device_identity(fabric_manager_handle_t manager, fa
                         ESP_ERR_INVALID_SIZE, kTag, "identity too long");
     esp_err_t error = ESP_OK;
     {
-        data_model::lock_guard lock(manager->state_mutex);
+        fabric::lock_guard lock(manager->state_mutex);
         auto *device = find_device(manager->set, device_id);
         if (!device)
             return ESP_ERR_NOT_FOUND;
@@ -375,7 +393,7 @@ esp_err_t fabric_manager_set_device_identity(fabric_manager_handle_t manager, fa
         if (error != ESP_OK)
             *device = previous;
         else
-            manager_signal_changes(manager, {FABRIC_DEVICE_METADATA, data_model::device_hint(device_id)});
+            manager_signal_changes(manager, {FABRIC_DEVICE_METADATA, data_model::device_mask_bit(device_id)});
     }
     return error;
 }
@@ -397,7 +415,7 @@ esp_err_t fabric_manager_invoke_action(fabric_manager_handle_t manager, fabric_m
     const data_model::cluster_adapter *adapter = nullptr;
     data_model::cluster_state cluster_state = {};
     {
-        data_model::lock_guard lock(manager->state_mutex);
+        fabric::lock_guard lock(manager->state_mutex);
         adapter = find_cluster_state(manager->set, device_id, endpoint_id, cluster_key, &node_id, &cluster_state);
     }
     if (!adapter || !adapter->invoke_action) {
@@ -416,7 +434,7 @@ esp_err_t fabric_manager_remove_device(fabric_manager_handle_t manager, fabric_m
     ESP_RETURN_ON_FALSE(manager && device_id != 0, ESP_ERR_INVALID_ARG, kTag, "invalid removal");
     uint64_t node_id = 0;
     {
-        data_model::lock_guard lock(manager->state_mutex);
+        fabric::lock_guard lock(manager->state_mutex);
         const auto *device = find_device(manager->set, device_id);
         if (device)
             node_id = device->node_id;

@@ -20,5 +20,5 @@ idf_component_register(
              manager/data_model/clusters/pressure_measurement
     INCLUDE_DIRS include
     PRIV_INCLUDE_DIRS "."
-    PRIV_REQUIRES esp_netif esp_http_client mbedtls nvs_flash esp_timer
+    PRIV_REQUIRES esp_event esp_netif esp_http_client mbedtls nvs_flash esp_timer
 )

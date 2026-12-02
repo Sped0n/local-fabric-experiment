@@ -4,24 +4,20 @@
 #include "private/json.h"
 #include "private/utf8.h"
 
-#define CAPACITY CONFIG_FABRIC_AUTOMATION_ACTIVITY_CAPACITY
 void automation_trace_append(automation_trace_ring_t *h, const automation_trace_start_t *start, int64_t end_us,
-                             uint32_t rule_id, unsigned slot, const char *title, const char *outcome,
-                             const char *reason)
+                             uint32_t rule_id, const char *title, const char *outcome, const char *reason)
 {
-    automation_trace_record_t *r = &h->finished[h->next];
+    automation_trace_record_t *r =
+        &h->finished[ring_append_index(&h->ring, CONFIG_FABRIC_AUTOMATION_RUN_HISTORY_CAPACITY)];
     r->id = start->id;
     r->wall_ms = start->wall_ms;
     memcpy(r->trigger, start->trigger, sizeof(r->trigger));
     r->rule_id = rule_id;
-    r->slot = slot + 1;
+
     r->elapsed_ms = (end_us - start->start_us) / 1000;
     r->outcome = outcome;
     fabric_utf8_copy(r->title, sizeof(r->title), title);
     fabric_utf8_copy(r->reason, sizeof(r->reason), reason);
-    h->next = (h->next + 1) % CAPACITY;
-    if (h->count < CAPACITY)
-        ++h->count;
 }
 static void record_json(fabric_json_output_t *out, const automation_trace_record_t *r)
 {
@@ -29,8 +25,7 @@ static void record_json(fabric_json_output_t *out, const automation_trace_record
     fabric_json_number(out, r->id);
     fabric_json_raw(out, ",\"rule_id\":");
     fabric_json_number(out, r->rule_id);
-    fabric_json_raw(out, ",\"slot\":");
-    fabric_json_number(out, r->slot);
+
     fabric_json_raw(out, ",\"title\":");
     fabric_json_string(out, r->title);
     fabric_json_raw(out, ",\"trigger\":");
@@ -52,13 +47,14 @@ esp_err_t automation_trace_json(const automation_trace_ring_t *h, uint32_t id, c
     *out = NULL;
     fabric_json_output_t json;
     if (!id) {
-        fabric_json_begin(&json, 48 + 192 * h->count);
+        fabric_json_begin(&json, 48 + 192 * h->ring.count);
         fabric_json_raw(&json, "{\"capacity\":");
-        fabric_json_number(&json, CAPACITY);
+        fabric_json_number(&json, CONFIG_FABRIC_AUTOMATION_RUN_HISTORY_CAPACITY);
         fabric_json_raw(&json, ",\"finished\":[");
     }
-    for (unsigned i = 0; i < h->count; ++i) {
-        const automation_trace_record_t *r = &h->finished[(h->next + CAPACITY - 1 - i) % CAPACITY];
+    for (unsigned i = 0; i < h->ring.count; ++i) {
+        const automation_trace_record_t *r =
+            &h->finished[ring_newest_index(&h->ring, CONFIG_FABRIC_AUTOMATION_RUN_HISTORY_CAPACITY, i)];
         if (id) {
             if (r->id != id)
                 continue;

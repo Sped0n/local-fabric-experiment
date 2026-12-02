@@ -90,7 +90,7 @@ try {
       "expected several logical devices on one subscription",
     );
     beforeResume = await contactRows();
-    await setContact(!original); // Applied on resume, before the new subscription's priming snapshot.
+    await setContact(!original); // Applied on resume, before the new subscription's initial_report snapshot.
     queued = true;
   } finally {
     docker("unpause");

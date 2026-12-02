@@ -109,25 +109,34 @@ CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader,
     return CHIP_NO_ERROR;
 }
 
+property_value property(const cluster_state &storage, unsigned)
+{
+    const auto &s = *reinterpret_cast<const state *>(storage.bytes);
+    return {.name = "state",
+            .type = s.reported ? property_type::text : property_type::unknown,
+            .text = state_name(s.value),
+            .choices = s.states,
+            .actions = s.command_mask};
+}
 esp_err_t encode_json(const cluster_state *storage, cJSON *properties, cJSON *actions)
 {
-    const auto &current = *reinterpret_cast<const state *>(storage->bytes);
+    const auto current = property(*storage, 0);
     ESP_RETURN_ON_ERROR(
-        json::add_property(properties, "state", "enum",
-                           current.reported ? cJSON_CreateString(state_name(current.value)) : cJSON_CreateNull()),
+        json::add_property(properties, current.name, "enum",
+                           current.type == property_type::text ? cJSON_CreateString(current.text) : cJSON_CreateNull()),
         "rvc_operational_state", "encode state");
     const char *choices[11];
     size_t count = 0;
     for (uint8_t i = 0; i < 11; i++)
-        if (current.states & (1u << i))
+        if (current.choices & (1u << i))
             choices[count++] = state_name(i < 4 ? i : i + 0x40 - 4);
-    ESP_RETURN_ON_ERROR(json::set_enum_choices(properties, "state", cJSON_CreateStringArray(choices, count)),
+    ESP_RETURN_ON_ERROR(json::set_enum_choices(properties, current.name, cJSON_CreateStringArray(choices, count)),
                         "rvc_operational_state", "encode choices");
     if (!actions)
         return ESP_OK;
-    if ((current.command_mask & 1 && !json::add_action(actions, "pause")) ||
-        (current.command_mask & 2 && !json::add_action(actions, "resume")) ||
-        (current.command_mask & 4 && !json::add_action(actions, "go_home"))) {
+    if ((current.actions & 1 && !json::add_action(actions, "pause")) ||
+        (current.actions & 2 && !json::add_action(actions, "resume")) ||
+        (current.actions & 4 && !json::add_action(actions, "go_home"))) {
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;
@@ -173,6 +182,7 @@ const cluster_adapter adapter = {
     .decode_attribute = decode_attribute,
     .encode_json = encode_json,
     .invoke_action = invoke_action,
+    .property = property,
 };
 
 } // namespace data_model::clusters::rvc_operational_state

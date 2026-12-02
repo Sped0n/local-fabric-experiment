@@ -211,77 +211,83 @@ CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader,
     return CHIP_ERROR_NOT_FOUND;
 }
 
-esp_err_t add_temperature(cJSON *properties, const char *key, bool reported, bool is_null, int16_t value)
+static constexpr uint8_t mode_ids[] = {0, 1, 3, 4};
+property_value property(const cluster_state &storage, unsigned i)
 {
-    cJSON *json = reported && !is_null ? cJSON_CreateNumber(static_cast<double>(value) / 100.0) : cJSON_CreateNull();
-    return json::number_property(properties, key, json, "celsius", -273.2, 327.7, 10);
+    const auto &s = *reinterpret_cast<const state *>(storage.bytes);
+    if (i == 1) {
+        property_value v = {.name = "system_mode"};
+        if (s.flags & kModeReported) {
+            v.type = property_type::text;
+            v.text = mode_name(s.mode);
+            for (unsigned j = 0; j < 4; j++)
+                if (mode_supported(s, mode_ids[j]))
+                    v.choices |= 1u << j;
+        }
+        return v;
+    }
+    bool heating = i == 2;
+    if (i && !(s.flags & (heating ? kHeatingReported : kCoolingReported)))
+        return {};
+    property_value v = {.name = i == 0 ? "local_temperature_c"
+                            : heating  ? "heating_setpoint_c"
+                                       : "cooling_setpoint_c",
+                        .unit = "celsius"};
+    if (i || ((s.flags & (kLocalReported | kLocalNull)) == kLocalReported)) {
+        v.type = property_type::number;
+        v.number = std::round((i == 0        ? s.local_temperature
+                                   : heating ? s.heating_setpoint
+                                             : s.cooling_setpoint) /
+                              10.0) /
+            10.0;
+    }
+    if (i && setpoint_bounds(s, heating, &v.action_min, &v.action_max))
+        v.actions = 1;
+    return v;
 }
-
 esp_err_t encode_json(const cluster_state *storage, cJSON *properties, cJSON *actions)
 {
-    const auto &current = *reinterpret_cast<const state *>(storage->bytes);
-    ESP_RETURN_ON_ERROR(add_temperature(properties, "local_temperature_c", current.flags & kLocalReported,
-                                        current.flags & kLocalNull, current.local_temperature),
-                        "thermostat", "encode local temperature");
-    if (current.flags & kModeReported) {
-        ESP_RETURN_ON_ERROR(
-            json::add_property(properties, "system_mode", "enum", cJSON_CreateString(mode_name(current.mode))),
-            "thermostat", "encode mode");
-        static constexpr const char *modes[] = {
-            "off",
-            "auto",
-            "cool",
-            "heat",
-        };
-        static constexpr uint8_t ids[] = {0, 1, 3, 4};
-        const char *supported[4] = {};
-        size_t count = 0;
-        for (size_t i = 0; i < 4; ++i)
-            if (mode_supported(current, ids[i]))
-                supported[count++] = modes[i];
-        ESP_RETURN_ON_ERROR(
-            json::set_enum_choices(properties, "system_mode", cJSON_CreateStringArray(supported, count)), "thermostat",
-            "encode choices");
-        if (count) {
-            if (actions) {
-                cJSON *arguments = json::add_action(actions, "set_mode");
-                if (!arguments)
+    for (unsigned i = 0; i < 4; i++) {
+        const auto v = property(*storage, i);
+        if (!v.name)
+            continue;
+        if (i == 1) {
+            ESP_RETURN_ON_ERROR(json::add_property(properties, v.name, "enum",
+                                                   v.text ? cJSON_CreateString(v.text) : cJSON_CreateNull()),
+                                "thermostat", "encode mode");
+            if (!v.text)
+                continue;
+            const char *names[4];
+            unsigned count = 0;
+            for (unsigned j = 0; j < 4; j++)
+                if (v.choices & (1u << j))
+                    names[count++] = mode_name(mode_ids[j]);
+            ESP_RETURN_ON_ERROR(json::set_enum_choices(properties, v.name, cJSON_CreateStringArray(names, count)),
+                                "thermostat", "encode choices");
+            if (actions && count) {
+                auto *args = json::add_action(actions, "set_mode");
+                if (!args)
                     return ESP_ERR_NO_MEM;
-                ESP_RETURN_ON_ERROR(json::add_string_argument(arguments, "mode", supported, count), "thermostat",
-                                    "encode mode action");
+                ESP_RETURN_ON_ERROR(json::add_string_argument(args, "mode", names, count), "thermostat", "mode action");
             }
-        }
-    } else {
-        ESP_RETURN_ON_ERROR(json::add_property(properties, "system_mode", "enum", cJSON_CreateNull()), "thermostat",
-                            "encode empty mode");
-    }
-    if (current.flags & kHeatingReported) {
-        ESP_RETURN_ON_ERROR(add_temperature(properties, "heating_setpoint_c", true, false, current.heating_setpoint),
-                            "thermostat", "encode heating setpoint");
-        double minimum = 0, maximum = 0;
-        if (actions && setpoint_bounds(current, true, &minimum, &maximum)) {
-            cJSON *arguments = json::add_action(actions, "set_heating_setpoint");
-            if (!arguments)
-                return ESP_ERR_NO_MEM;
-            ESP_RETURN_ON_ERROR(json::add_number_argument(arguments, "temperature_c", minimum, maximum, 0.1, "celsius"),
-                                "thermostat", "encode heating action");
-        }
-    }
-    if (current.flags & kCoolingReported) {
-        ESP_RETURN_ON_ERROR(add_temperature(properties, "cooling_setpoint_c", true, false, current.cooling_setpoint),
-                            "thermostat", "encode cooling setpoint");
-        double minimum = 0, maximum = 0;
-        if (actions && setpoint_bounds(current, false, &minimum, &maximum)) {
-            cJSON *arguments = json::add_action(actions, "set_cooling_setpoint");
-            if (!arguments)
-                return ESP_ERR_NO_MEM;
-            ESP_RETURN_ON_ERROR(json::add_number_argument(arguments, "temperature_c", minimum, maximum, 0.1, "celsius"),
-                                "thermostat", "encode cooling action");
+        } else {
+            ESP_RETURN_ON_ERROR(json::number_property(properties, v.name,
+                                                      v.type == property_type::unknown ? cJSON_CreateNull()
+                                                                                       : cJSON_CreateNumber(v.number),
+                                                      v.unit, -273.2, 327.7, 10),
+                                "thermostat", "encode temperature");
+            if (actions && v.actions) {
+                auto *args = json::add_action(actions, i == 2 ? "set_heating_setpoint" : "set_cooling_setpoint");
+                if (!args)
+                    return ESP_ERR_NO_MEM;
+                ESP_RETURN_ON_ERROR(
+                    json::add_number_argument(args, "temperature_c", v.action_min, v.action_max, 0.1, v.unit),
+                    "thermostat", "setpoint action");
+            }
         }
     }
     return ESP_OK;
 }
-
 esp_err_t write(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id, uint32_t attribute_id,
                 const fabric_core_value_t &value, fabric_core_completion_cb_t completion_cb, void *user_ctx)
 {
@@ -346,6 +352,8 @@ const cluster_adapter adapter = {
     .decode_attribute = decode_attribute,
     .encode_json = encode_json,
     .invoke_action = invoke_action,
+    .property = property,
+    .property_count = 4,
 };
 
 } // namespace data_model::clusters::thermostat

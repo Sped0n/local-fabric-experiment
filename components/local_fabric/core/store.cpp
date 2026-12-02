@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-#include "private/core.h"
+#include "core/core.h"
 #include "private/alloc.h"
 
 #include "esp_check.h"

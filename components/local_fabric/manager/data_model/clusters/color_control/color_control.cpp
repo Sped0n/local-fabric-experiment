@@ -276,28 +276,9 @@ hsv current_hsv(const state &color)
     return xy_to_hsv(color);
 }
 
-cJSON *hue_to_json(const void *storage)
-{
-    const hsv color = current_hsv(*static_cast<const state *>(storage));
-    return color.valid ? cJSON_CreateNumber(std::lround(color.hue_degrees)) : cJSON_CreateNull();
-}
-
-cJSON *saturation_to_json(const void *storage)
-{
-    const hsv color = current_hsv(*static_cast<const state *>(storage));
-    return color.valid ? cJSON_CreateNumber(std::lround(color.saturation_percent)) : cJSON_CreateNull();
-}
-
 uint32_t mireds_to_kelvin(uint16_t mireds)
 {
     return (kMicroMiredKelvinProduct + mireds / 2U) / mireds;
-}
-
-cJSON *temperature_to_json(const void *storage)
-{
-    const auto &color = *static_cast<const state *>(storage);
-    return (color.valid & VALID_TEMPERATURE) != 0 ? cJSON_CreateNumber(mireds_to_kelvin(color.temperature_mireds))
-                                                  : cJSON_CreateNull();
 }
 
 void temperature_bounds(const state &color, uint32_t *out_minimum, uint32_t *out_maximum)
@@ -398,46 +379,54 @@ esp_err_t invoke_temperature(fabric_core_handle_t core, uint64_t node_id, uint16
     return submit_command(core, node_id, endpoint_id, UINT32_C(0x000a), command, completion_cb, user_ctx);
 }
 
-esp_err_t encode_json(const data_model::cluster_state *storage, cJSON *properties, cJSON *actions)
+property_value property(const cluster_state &storage, unsigned i)
 {
-    const void *state_bytes = storage->bytes;
-    if (supports_hsv(state_bytes)) {
-        ESP_RETURN_ON_ERROR(
-            json::number_property(properties, "hue_degrees", hue_to_json(state_bytes), "degrees", 0, 359),
-            "color_control", "encode hue");
-        ESP_RETURN_ON_ERROR(
-            json::number_property(properties, "saturation_percent", saturation_to_json(state_bytes), "percent", 0, 100),
-            "color_control", "encode saturation");
-        if (actions) {
-            cJSON *arguments = json::add_action(actions, "set_color");
-            if (!arguments)
-                return ESP_ERR_NO_MEM;
-            ESP_RETURN_ON_ERROR(json::add_integer_argument(arguments, "hue_degrees", 0, 359, "degrees"),
-                                "color_control", "encode hue argument");
-            ESP_RETURN_ON_ERROR(json::add_integer_argument(arguments, "saturation_percent", 0, 100, "percent"),
-                                "color_control", "encode saturation argument");
-        }
+    const auto &s = *reinterpret_cast<const state *>(storage.bytes);
+    if (i < 2) {
+        if (!supports_hsv(&s))
+            return {};
+        const auto hsv = current_hsv(s);
+        return {.name = i ? "saturation_percent" : "hue_degrees",
+                .unit = i ? "percent" : "degrees",
+                .type = hsv.valid ? property_type::number : property_type::unknown,
+                .number = std::round(i ? hsv.saturation_percent : hsv.hue_degrees),
+                .action_max = i ? 100.0 : 359.0};
     }
-    if (supports_temperature(state_bytes)) {
-        const auto &color = *static_cast<const state *>(state_bytes);
-        uint32_t minimum = 0;
-        uint32_t maximum = 0;
-        temperature_bounds(color, &minimum, &maximum);
-        ESP_RETURN_ON_ERROR(json::number_property(properties, "color_temperature_kelvin",
-                                                  temperature_to_json(state_bytes), "kelvin", minimum, maximum),
-                            "color_control", "encode temperature");
-        if (actions) {
-            cJSON *arguments = json::add_action(actions, "set_color_temperature");
-            if (!arguments)
-                return ESP_ERR_NO_MEM;
-            ESP_RETURN_ON_ERROR(
-                json::add_integer_argument(arguments, "color_temperature_kelvin", minimum, maximum, "kelvin"),
-                "color_control", "encode temperature argument");
-        }
+    if (!supports_temperature(&s))
+        return {};
+    uint32_t low, high;
+    temperature_bounds(s, &low, &high);
+    bool known = s.valid & VALID_TEMPERATURE;
+    return {.name = "color_temperature_kelvin",
+            .unit = "kelvin",
+            .type = known ? property_type::number : property_type::unknown,
+            .number = known ? double(mireds_to_kelvin(s.temperature_mireds)) : 0.0,
+            .action_min = double(low),
+            .action_max = double(high)};
+}
+esp_err_t encode_json(const cluster_state *storage, cJSON *properties, cJSON *actions)
+{
+    cJSON *args = nullptr;
+    for (unsigned i = 0; i < 3; i++) {
+        auto v = property(*storage, i);
+        if (!v.name)
+            continue;
+        ESP_RETURN_ON_ERROR(
+            json::number_property(properties, v.name,
+                                  v.type == property_type::number ? cJSON_CreateNumber(v.number) : cJSON_CreateNull(),
+                                  v.unit, v.action_min, v.action_max),
+            "color_control", "encode property");
+        if (!actions)
+            continue;
+        if (i != 1)
+            args = json::add_action(actions, i == 0 ? "set_color" : "set_color_temperature");
+        if (!args)
+            return ESP_ERR_NO_MEM;
+        ESP_RETURN_ON_ERROR(json::add_integer_argument(args, v.name, v.action_min, v.action_max, v.unit),
+                            "color_control", "encode argument");
     }
     return ESP_OK;
 }
-
 esp_err_t invoke_action(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id,
                         const data_model::cluster_state *storage, const char *action, const cJSON *arguments,
                         fabric_core_completion_cb_t completion_cb, void *user_ctx)
@@ -461,6 +450,8 @@ const data_model::cluster_adapter adapter = {
     .decode_attribute = decode_attribute,
     .encode_json = encode_json,
     .invoke_action = invoke_action,
+    .property = property,
+    .property_count = 3,
 };
 
 } // namespace data_model::clusters::color_control

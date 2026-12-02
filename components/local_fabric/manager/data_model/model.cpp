@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-#include "private/manager.h"
+#include "manager/manager.h"
 
 #include "clusters/boolean_state/boolean_state.h"
 #include "clusters/color_control/color_control.h"
@@ -161,7 +161,7 @@ void count_replacement(const data_model::device_set &current, const data_model::
     for (size_t index = 0; index < report.endpoint_count; ++index) {
         if (endpoint_roots[index] != 0) {
             ++*endpoint_count;
-            *cluster_count += count_clusters(report.endpoints[index].cluster_mask);
+            *cluster_count += count_clusters(report.descriptor->endpoints[index].cluster_mask);
         }
     }
 }
@@ -184,7 +184,7 @@ esp_err_t initialize_device(fabric_manager_handle_t manager, const data_model::r
     device->node_id = report.node_id;
     device->root_endpoint_id = group.root_endpoint_id;
     device->online = true;
-    device->baseline_epoch = ++manager->next_epoch;
+    device->baseline_id = ++manager->next_baseline_id;
     device->first_endpoint = first_endpoint;
     snprintf(device->type, sizeof(device->type), "%s", group.type);
     if (identity) {
@@ -230,7 +230,7 @@ esp_err_t append_group(fabric_manager_handle_t manager, const data_model::report
     for (size_t index = 0; index < report.endpoint_count; ++index) {
         if (endpoint_roots[index] != group.root_endpoint_id)
             continue;
-        const auto &reported_endpoint = report.endpoints[index];
+        const auto &reported_endpoint = report.descriptor->endpoints[index];
         auto &endpoint = replacement.endpoints[*endpoint_cursor];
         endpoint.device_index = device_index;
         endpoint.endpoint_id = reported_endpoint.endpoint_id;
@@ -348,15 +348,17 @@ data_model::changes data_model::model::apply(fabric_manager_handle_t manager, co
             continue;
         const auto &ep = manager->set.endpoints[cluster->endpoint_index];
         auto id = manager->set.devices[ep.device_index].id;
-        unsigned views = json::record_public_changes(&manager->activity, id, ep.endpoint_id, *adapter, before, after);
+        unsigned views = record_changes(&manager->activity, id, ep.endpoint_id, *adapter, before, after);
         if (views) {
             changed.views |= views;
-            changed.devices |= device_hint(id);
+            changed.device_mask |= device_mask_bit(id);
         }
         before = after; // Commit raw state even if the public value is unchanged or comparison failed.
     }
+    if (!report.descriptor)
+        return changed;
     for (size_t index = 0; index < report.endpoint_count; ++index) {
-        const auto &reported = report.endpoints[index];
+        const auto &reported = report.descriptor->endpoints[index];
         if (!reported.tag_list_reported)
             continue;
         for (size_t offset = 0; offset < manager->set.endpoint_count; ++offset) {
@@ -374,7 +376,7 @@ data_model::changes data_model::model::apply(fabric_manager_handle_t manager, co
             if (strcmp(endpoint.name, name)) {
                 snprintf(endpoint.name, sizeof(endpoint.name), "%s", name);
                 changed.views |= FABRIC_DEVICE_STATE;
-                changed.devices |= device_hint(manager->set.devices[endpoint.device_index].id);
+                changed.device_mask |= device_mask_bit(manager->set.devices[endpoint.device_index].id);
             }
             break;
         }

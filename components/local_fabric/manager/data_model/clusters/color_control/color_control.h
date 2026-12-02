@@ -5,7 +5,7 @@
  */
 #pragma once
 
-#include "private/manager.h"
+#include "manager/data_model/cluster.h"
 
 namespace data_model::clusters::color_control {
 extern const data_model::cluster_adapter adapter;

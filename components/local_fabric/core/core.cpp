@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-#include "private/core.h"
+#include "core/core.h"
 #include "private/alloc.h"
 
 #include "esp_check.h"
@@ -56,20 +56,20 @@ esp_err_t fabric_core_create(const fabric_core_config_t *config, fabric_core_han
     ESP_RETURN_ON_FALSE(core_claim_instance(), ESP_ERR_INVALID_STATE, kTag, "Matter controller already claimed");
 
     *out_core = nullptr;
-    auto *core = static_cast<fabric_core_handle_t>(fabric_calloc(1, sizeof(struct fabric_core)));
+    auto *core = static_cast<fabric_core_handle_t>(
+        fabric_calloc(1, sizeof(struct fabric_core) + config->max_nodes * sizeof(core_node)));
     if (core == nullptr) {
         core_release_instance();
         return ESP_ERR_NO_MEM;
     }
 
     core->config = *config;
-    core->nodes = static_cast<core_node *>(fabric_calloc(config->max_nodes, sizeof(*core->nodes)));
+    core->nodes = reinterpret_cast<core_node *>(core + 1);
     core->stop_event = xSemaphoreCreateBinary();
-    if (core->nodes == nullptr || core->stop_event == nullptr) {
+    if (core->stop_event == nullptr) {
         if (core->stop_event != nullptr) {
             vSemaphoreDelete(core->stop_event);
         }
-        free(core->nodes);
         free(core);
         core_release_instance();
         return ESP_ERR_NO_MEM;
@@ -87,7 +87,6 @@ esp_err_t fabric_core_create(const fabric_core_config_t *config, fabric_core_han
             nvs_close(core->nvs);
         }
         vSemaphoreDelete(core->stop_event);
-        free(core->nodes);
         free(core);
         core_release_instance();
         return error;
@@ -193,14 +192,12 @@ esp_err_t fabric_core_delete(fabric_core_handle_t core)
     bool can_delete = false;
     {
         esp_matter::lock::ScopedChipStackLock lock(portMAX_DELAY);
-        can_delete =
-            core->lifecycle == CORE_STOPPED && core->active_requests == 0 && !core->model_listener_installed;
+        can_delete = core->lifecycle == CORE_STOPPED && core->active_requests == 0 && !core->model_listener_installed;
     }
     ESP_RETURN_ON_FALSE(can_delete, ESP_ERR_INVALID_STATE, kTag, "core is active");
 
     nvs_close(core->nvs);
     vSemaphoreDelete(core->stop_event);
-    free(core->nodes);
     free(core);
     core_release_instance();
     return ESP_OK;
@@ -283,8 +280,8 @@ esp_err_t fabric_core_read_attribute(fabric_core_handle_t core, const fabric_cor
 }
 
 esp_err_t fabric_core_write_attribute(fabric_core_handle_t core, const fabric_core_attribute_path_t *path,
-                                      const fabric_core_value_t *value,
-                                      fabric_core_completion_cb_t completion_cb, void *user_ctx)
+                                      const fabric_core_value_t *value, fabric_core_completion_cb_t completion_cb,
+                                      void *user_ctx)
 {
     ESP_RETURN_ON_FALSE(core && path && value, ESP_ERR_INVALID_ARG, kTag, "path and value are required");
     return core_chip_write_attribute(core, path, value, completion_cb, user_ctx);

@@ -3,7 +3,9 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-#include "private/core.h"
+#include "esp_log.h"
+#include <platform/CHIPDeviceLayer.h>
+#include "core/core.h"
 
 #include "esp_matter_client_subscribe_command.h"
 #include "esp_matter_controller_client.h"
@@ -34,6 +36,7 @@ struct core_subscription final : subscribe::delegate {
 
     void stop()
     {
+        chip::DeviceLayer::SystemLayer().CancelTimer(restart, this);
         handle.stop(); // Detaches the delegate; no terminal callback follows.
         offline(CHIP_ERROR_CANCELLED);
     }
@@ -41,12 +44,28 @@ struct core_subscription final : subscribe::delegate {
     subscribe::subscription handle;
 
 private:
+    enum class report_state { initial, updates, retry };
+    report_state reports = report_state::initial;
+    static void restart(chip::System::Layer *, void *ctx)
+    {
+        auto *s = static_cast<core_subscription *>(ctx);
+        s->stop();
+        if (s->start() != CHIP_NO_ERROR)
+            s->retry_initial();
+    }
+    void retry_initial()
+    {
+        reports = report_state::retry;
+        CHIP_ERROR err = chip::DeviceLayer::SystemLayer().StartTimer(chip::System::Clock::Seconds16(5), restart, this);
+        if (err != CHIP_NO_ERROR)
+            ESP_LOGE("subscription", "retry timer: %s", err.AsString());
+    }
     void OnReportBegin(const target_t &) override
     {
         const auto &listener = core->model_listener;
-        if (!report_open && core->model_listener_installed && listener.report_begin) {
+        if (reports != report_state::retry && !report_open && core->model_listener_installed && listener.report_begin) {
             report_open = true;
-            listener.report_begin(core, node_id, handle.state() != subscribe::state_t::active, listener.user_ctx);
+            listener.report_begin(core, node_id, reports == report_state::initial, listener.user_ctx);
         }
     }
 
@@ -68,32 +87,38 @@ private:
 
     void OnReportEnd(const target_t &, CHIP_ERROR error) override
     {
-        // Priming can span multiple report boundaries before the SDK confirms establishment.
-        if (error != CHIP_NO_ERROR || handle.state() == subscribe::state_t::active)
-            finish_report(error, false);
+        // The initial snapshot may span several report boundaries.
+        if (error != CHIP_NO_ERROR || reports == report_state::updates)
+            finish_report(error);
     }
 
     void OnStateChanged(const target_t &, subscribe::state_t state, CHIP_ERROR error) override
     {
-        if (state == subscribe::state_t::active)
-            finish_report(CHIP_NO_ERROR, true);
-        else if (state == subscribe::state_t::backoff || state == subscribe::state_t::terminated)
+        if (state == subscribe::state_t::active && reports == report_state::initial && core->model_listener_installed) {
+            if (finish_report(CHIP_NO_ERROR) == ESP_OK)
+                reports = report_state::updates;
+            else
+                retry_initial();
+        } else if (state == subscribe::state_t::backoff || state == subscribe::state_t::terminated)
             offline(error);
     }
 
-    void finish_report(CHIP_ERROR error, bool snapshot_complete)
+    esp_err_t finish_report(CHIP_ERROR error)
     {
         if (!report_open)
-            return;
+            return ESP_ERR_INVALID_STATE;
         report_open = false;
         const auto &listener = core->model_listener;
         if (listener.report_end)
-            listener.report_end(core, node_id, core_from_chip_error(error), snapshot_complete, listener.user_ctx);
+            return listener.report_end(core, node_id, core_from_chip_error(error), listener.user_ctx);
+        return ESP_ERR_INVALID_STATE;
     }
 
     void offline(CHIP_ERROR error)
     {
-        finish_report(error == CHIP_NO_ERROR ? CHIP_ERROR_CONNECTION_ABORTED : error, false);
+        chip::DeviceLayer::SystemLayer().CancelTimer(restart, this);
+        reports = report_state::initial;
+        finish_report(error == CHIP_NO_ERROR ? CHIP_ERROR_CONNECTION_ABORTED : error);
         const auto &listener = core->model_listener;
         if (core->model_listener_installed && listener.node_offline)
             listener.node_offline(core, node_id, listener.user_ctx);
@@ -137,8 +162,7 @@ void core_subscription_stop_node(core_node *node)
 
 void core_subscriptions_stop(fabric_core_handle_t core)
 {
-    for (size_t i = 0; i < core->node_count; ++i)
-        core_subscription_stop_node(&core->nodes[i]);
+    for (size_t i = 0; i < core->node_count; ++i) core_subscription_stop_node(&core->nodes[i]);
 }
 
 esp_err_t core_subscription_retry(fabric_core_handle_t core, core_node *node)

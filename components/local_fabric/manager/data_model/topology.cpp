@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-#include "private/manager.h"
+#include "manager/manager.h"
 
 #include "esp_check.h"
 
@@ -18,8 +18,8 @@ constexpr uint32_t kAggregatorDeviceType = UINT32_C(0x000e);
 
 bool has_device_type(const data_model::report &report, uint16_t endpoint_id, uint32_t device_type)
 {
-    for (size_t index = 0; index < report.device_type_count; ++index) {
-        const auto &record = report.device_types[index];
+    for (size_t index = 0; index < report.descriptor->device_type_count; ++index) {
+        const auto &record = report.descriptor->device_types[index];
         if (record.endpoint_id == endpoint_id && record.device_type == device_type) {
             return true;
         }
@@ -35,8 +35,8 @@ bool is_container(const data_model::report &report, uint16_t endpoint_id)
 
 bool lists_endpoint(const data_model::report &report, uint16_t parent_endpoint_id, uint16_t child_endpoint_id)
 {
-    for (size_t index = 0; index < report.relationship_count; ++index) {
-        const auto &relationship = report.relationships[index];
+    for (size_t index = 0; index < report.descriptor->relationship_count; ++index) {
+        const auto &relationship = report.descriptor->relationships[index];
         if (relationship.parent_endpoint_id == parent_endpoint_id &&
             relationship.child_endpoint_id == child_endpoint_id) {
             return true;
@@ -47,8 +47,8 @@ bool lists_endpoint(const data_model::report &report, uint16_t parent_endpoint_i
 
 bool has_closer_parent(const data_model::report &report, uint16_t endpoint_id, uint16_t candidate)
 {
-    for (size_t index = 0; index < report.relationship_count; ++index) {
-        const auto &other = report.relationships[index];
+    for (size_t index = 0; index < report.descriptor->relationship_count; ++index) {
+        const auto &other = report.descriptor->relationships[index];
         if (other.child_endpoint_id == endpoint_id && other.parent_endpoint_id != 0 &&
             other.parent_endpoint_id != candidate && lists_endpoint(report, candidate, other.parent_endpoint_id)) {
             return true;
@@ -63,8 +63,8 @@ bool find_parent(const data_model::report &report, uint16_t endpoint_id, uint16_
     bool found = false;
     uint16_t parent = 0;
     *out_ambiguous = false;
-    for (size_t index = 0; index < report.relationship_count; ++index) {
-        const auto &relationship = report.relationships[index];
+    for (size_t index = 0; index < report.descriptor->relationship_count; ++index) {
+        const auto &relationship = report.descriptor->relationships[index];
         const uint16_t candidate = relationship.parent_endpoint_id;
         if (relationship.child_endpoint_id != endpoint_id || candidate == 0) {
             continue;
@@ -186,7 +186,7 @@ esp_err_t data_model::topology::resolve(const data_model::report &report, data_m
                         "invalid topology output");
     size_t group_count = 0;
     for (size_t endpoint_index = 0; endpoint_index < report.endpoint_count; ++endpoint_index) {
-        const auto &endpoint = report.endpoints[endpoint_index];
+        const auto &endpoint = report.descriptor->endpoints[endpoint_index];
         endpoint_roots[endpoint_index] = 0;
         if (endpoint.endpoint_id == 0 || endpoint.cluster_mask == 0 || is_container(report, endpoint.endpoint_id)) {
             continue;

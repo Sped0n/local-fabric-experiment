@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "esp_matter_controller_pairing_command.h"
-#include "private/core.h"
+#include "core/core.h"
 
 #include "esp_check.h"
 #include "esp_matter.h"

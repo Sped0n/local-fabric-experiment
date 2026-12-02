@@ -5,14 +5,21 @@
 #define RULE_MAX_STEPS 8
 #define RULE_MAX_DELAY_SECONDS 86400
 
+typedef enum { STEP_DEVICE, STEP_LOCAL, STEP_DELAY } step_kind_t;
 typedef struct automation_step {
     struct automation_step *next;
-    unsigned delay_seconds;
-    fabric_manager_device_id_t device;
-    uint16_t endpoint;
-    const fabric_automation_hook_t *hook;
-    char cluster[48], name[48];
+    step_kind_t kind;
     char *args;
+    union {
+        unsigned delay_seconds;
+        const fabric_local_action_t *local_action;
+        struct {
+            fabric_manager_device_id_t id;
+            uint16_t endpoint;
+            char *action;
+        } device;
+    };
+    char cluster[]; // Device steps own both names here; device.action points just past the cluster name.
 } automation_step_t;
 
 void automation_steps_free(automation_step_t *steps);

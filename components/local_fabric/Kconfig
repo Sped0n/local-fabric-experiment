@@ -60,7 +60,7 @@ menu "Local Fabric"
             bool "Enable local state-triggered automation"
             default n
 
-        config FABRIC_AUTOMATION_ACTIVITY_CAPACITY
+        config FABRIC_AUTOMATION_RUN_HISTORY_CAPACITY
             int "Maximum finished automation traces"
             depends on FABRIC_AUTOMATION
             range 1 128

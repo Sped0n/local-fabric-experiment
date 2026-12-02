@@ -1,3 +1,4 @@
+import { ruleClient } from "./rule-client.mjs";
 // S31 benchmark. Requires free rule slots on an otherwise idle board and SNTP sync.
 // Enable CONFIG_FABRIC_AUTOMATION_TIMING for on-board `rule_timing` UART samples.
 import assert from "node:assert/strict";
@@ -9,16 +10,18 @@ const m = createClient(token, url),
   wait = (ms) => new Promise((r) => setTimeout(r, ms)),
   prefix = "minute-bench-";
 async function clean() {
-  for (const [i, r] of (await rows()).entries())
-    if (r?.title === prefix + (i + 1))
-      await m.call("rule.remove", { slot: i + 1 });
+  for (const r of await rows())
+    if (r.title?.startsWith(prefix))
+      await m.call("rule.remove", { rule_id: r.rule_id, revision: r.revision });
 }
 if (process.argv[2] === "clean") {
   await clean();
   process.exit(0);
 }
-const slots = (await rows()).flatMap((r, i) => (r ? [] : [i + 1]));
-assert(slots.length >= 2, "need two or more free slots");
+const writer = ruleClient(m),
+  ids = [],
+  available = 32 - (await rows()).length;
+assert(available >= 2, "need two or more free slots");
 const match = Object.entries(
   (await m.read("fabric://devices/state")).devices,
 ).find(([, d]) => d.online && d.endpoints["2"]?.clusters.boolean_state);
@@ -39,43 +42,38 @@ end
 local p,c=event.previous,event.current
 if ready(c) and not ready(p) then return 'edge:' .. c.clock.minute end
 return c.clock.weekday .. ':' .. c.clock.hour .. ':' .. c.clock.minute`;
-let installed = 0;
 const phase = async (count, samples) => {
-  while (installed < count) {
-    const slot = slots[installed++];
-    assert.equal((await rows())[slot - 1], null, "slot taken");
-    await m.call("rule.save", {
-      slot,
-      definition: {
+  while (ids.length < count)
+    ids.push(
+      await writer.create({
         enabled: true,
-        title: prefix + slot,
+        title: prefix + ids.length,
         when,
         source,
-      },
-    });
-  }
-  let last = (await rows())[slots[count - 1] - 1].diagnostic;
-  let seen = 0;
+      }),
+    );
+  let last,
+    seen = 0;
   const until = Date.now() + (samples + 1) * 65000;
   while (seen < samples && Date.now() < until) {
     await wait(1300);
-    const all = await rows(),
-      rs = slots.slice(0, count).map((slot) => all[slot - 1]);
-    const diag = rs[count - 1].diagnostic;
-    if (!diag || diag === last) continue;
-    assert(
-      rs.every((r) => r.diagnostic === diag),
-      "handlers disagreed about current minute",
-    );
+    const { finished } = await m.read("fabric://automation/runs");
+    const rs = finished.filter((r) => ids.includes(r.rule_id));
+    if (
+      new Set(rs.map((r) => r.rule_id)).size !== count ||
+      !rs.every((r) => r.reason === rs[0].reason) ||
+      rs[0].reason === last
+    )
+      continue;
+    last = rs[0].reason;
     seen++;
-    last = diag;
-    console.log(`${count} rules: tick ${seen} at ${diag}`);
+    console.log(`${count} rules: tick ${seen} at ${last}`);
   }
   assert.equal(seen, samples, "missing synchronized minute wakes");
 };
 try {
   await phase(1, 1);
-  await phase(slots.length, 3);
+  await phase(available, 3);
 } finally {
-  await clean();
+  await writer.clear();
 }

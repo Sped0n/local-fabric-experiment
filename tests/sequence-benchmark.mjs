@@ -1,3 +1,4 @@
+import { ruleClient } from "./rule-client.mjs";
 // S31, isolated empty rules partition, SNTP synchronized. No Matter fixture needed for scheduler timing.
 // Use CONFIG_FABRIC_AUTOMATION_TIMING for worker time and wake lateness (not network latency).
 import assert from "node:assert/strict";
@@ -7,53 +8,35 @@ assert(url && token, "set FABRIC_URL and FABRIC_TOKEN");
 const client = createClient(token, url),
   rules = () => client.read("fabric://automation/rules"),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const empty = await rules();
-assert.equal(empty.length, 32);
-assert(
-  empty.every((v) => v === null),
-  "requires 32 empty dedicated test slots",
-);
-const prefix = "bench-sequence-",
-  owned = [];
+assert.equal((await rules()).length, 0, "requires an empty test board");
+const writer = ruleClient(client),
+  ids = [];
 const start = Date.now();
 try {
-  for (let i = 0; i < 32; i++) {
-    const slot = i + 1,
-      when = [{ name: "clock", clock: "minute" }];
-    const source = `local minute=event.current.clock.minute; automation.delay(3); automation.delay(1+(minute+${i})%32)`;
-    await client.call("rule.save", {
-      slot,
-      definition: {
-        title: prefix + slot,
+  for (let i = 0; i < 32; i++)
+    ids.push(
+      await writer.create({
+        title: "bench-sequence-" + i,
         enabled: true,
-
-        when,
-        source,
-      },
-    });
-    owned.push(slot);
-  }
-  console.log("Installed 32 different minute-triggered sequences");
-  let samples = 0,
-    active = false;
-  const end = Date.now() + 260000;
-  while (samples < 3 && Date.now() < end) {
-    const rows = await rules();
-    const running = rows.filter((r) => r.diagnostic === "running").length;
-    if (running === 32) active = true;
-    if (active && rows.every((r) => r.diagnostic === "completed")) {
-      samples++;
-      active = false;
-      console.log(
-        `batch ${samples}: all 32 started and both delay steps completed (+${Date.now() - start} ms)`,
-      );
+        when: [{ name: "clock", clock: "minute" }],
+        source: `local minute=event.current.clock.minute; automation.delay(3); automation.delay(1+(minute+${i})%32)`,
+      }),
+    );
+  let last = 0,
+    batches = 0;
+  while (batches < 3 && Date.now() - start < 260000) {
+    const { finished } = await client.read("fabric://automation/runs");
+    const batch = finished.filter(
+      (r) =>
+        r.id > last && r.outcome === "completed" && ids.includes(r.rule_id),
+    );
+    if (new Set(batch.map((r) => r.rule_id)).size === 32) {
+      last = Math.max(...batch.map((r) => r.id));
+      console.log("completed batch", ++batches, Date.now() - start);
     }
     await sleep(550);
   }
-  assert.equal(samples, 3, "three synchronized batches did not complete");
+  assert.equal(batches, 3);
 } finally {
-  const rows = await rules();
-  for (const slot of owned)
-    if (rows[slot - 1]?.title === prefix + slot)
-      await client.call("rule.remove", { slot });
+  await writer.clear();
 }

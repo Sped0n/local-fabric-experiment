@@ -20,13 +20,20 @@ CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader,
     current.reported = true;
     return CHIP_NO_ERROR;
 }
+property_value property(const cluster_state &s, unsigned)
+{
+    return boolean_property(s, "state");
+}
 esp_err_t encode_json(const data_model::cluster_state *storage, cJSON *properties, cJSON *)
 {
-    const auto &current = *reinterpret_cast<const state *>(storage->bytes);
-    return json::add_property(properties, "state", "boolean",
-                              current.reported ? cJSON_CreateBool(current.value) : cJSON_CreateNull());
+    const auto v = property(*storage, 0);
+    return json::add_property(properties, v.name, "boolean",
+                              v.type == property_type::boolean ? cJSON_CreateBool(v.number != 0) : cJSON_CreateNull());
 }
 } // namespace
-const data_model::cluster_adapter adapter = {
-    .key = "boolean_state", .cluster_id = kClusterId, .decode_attribute = decode_attribute, .encode_json = encode_json};
+const data_model::cluster_adapter adapter = {.key = "boolean_state",
+                                             .cluster_id = kClusterId,
+                                             .decode_attribute = decode_attribute,
+                                             .encode_json = encode_json,
+                                             .property = property};
 } // namespace data_model::clusters::boolean_state

@@ -1,4 +1,4 @@
-// Run only with an explicitly reserved rule slot and a disposable contact + light fixture.
+// Requires room for one rule and a disposable contact + light fixture.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
@@ -18,8 +18,7 @@ function positive(key) {
 const contact = positive("CONTACT_ID"),
   contactEp = positive("CONTACT_EP");
 const light = positive("LIGHT_ID"),
-  lightEp = positive("LIGHT_EP"),
-  slot = positive("RULE_SLOT");
+  lightEp = positive("LIGHT_EP");
 assert(
   contact !== light && env.FABRIC_URL && env.FABRIC_TOKEN && env.FABRIC_PIPE,
 );
@@ -79,7 +78,7 @@ const setContact = (value) =>
   );
 let sub, originalContact, originalLight, originalName, originalRoom;
 let changedIdentity = false,
-  changedRule = false,
+  version = null,
   changedValues = false;
 try {
   assert((await pipe.stat()).isFIFO());
@@ -92,8 +91,7 @@ try {
     }),
     options,
   );
-  const slots = await read(rules);
-  assert.equal(slots[slot - 1], null, `slot ${slot} must exist and be empty`);
+  assert((await read(rules)).length < 32);
   const [nameplate, lamp] = await Promise.all(
     [contact, light].map(async (device_id) =>
       JSON.parse(await success("device.get", { device_id })),
@@ -138,18 +136,20 @@ try {
     },
     source: `if event.current == ${!originalContact} then automation.delay(1); matter.invoke_action(${light},${lightEp},'on_off','set',{on=${!originalLight}}) end`,
   };
-  changedRule = true;
-  await success("rule.save", { slot, definition });
+  version = JSON.parse(await success("rule.create", { definition }));
   await until("rule saved notification", () => notified.has(rules));
-  const saved = (await read(rules))[slot - 1];
+  const saved = (await read(rules)).find((r) => r.rule_id === version.rule_id);
   assert.equal(saved.source, definition.source);
   assert.equal(saved.title, title);
-  const rejected = await call("rule.save", {
-    slot,
+  const rejected = await call("rule.update", {
+    ...version,
     definition: { ...definition, source: "if then end" },
   });
   assert(rejected.isError, "invalid Lua replaced a valid rule");
-  assert.deepEqual((await read(rules))[slot - 1], saved);
+  assert.deepEqual(
+    (await read(rules)).find((r) => r.rule_id === version.rule_id),
+    saved,
+  );
   changedValues = true;
   await setContact(!originalContact);
   await until("contact, light and finished run notifications", () =>
@@ -159,12 +159,7 @@ try {
   const row = (await read(runs)).finished.find(
     (r) => r.rule_id === saved.rule_id && r.title === title,
   );
-  assert(
-    row &&
-      row.outcome === "completed" &&
-      row.slot === slot &&
-      row.elapsed_ms >= 1000,
-  );
+  assert(row && row.outcome === "completed" && row.elapsed_ms >= 1000);
   assert.deepEqual(await read(`${runs}/${row.id}`), row);
   const activity = await read("fabric://activity");
   assert(
@@ -186,18 +181,26 @@ try {
     ),
   );
   notified.delete(rules);
-  await success("rule.remove", { slot });
-  changedRule = false;
+  await success("rule.remove", version);
+
   await until("rule removed notification", () => notified.has(rules));
-  assert.equal((await read(rules))[slot - 1], null);
+  assert.equal(
+    (await read(rules)).find((r) => r.rule_id === version.rule_id),
+    undefined,
+  );
+  version = null;
   assert.deepEqual(await read(`${runs}/${row.id}`), row);
   console.log(
     `PASS: rename/room, invalid edit preserved rule, physical report → delayed lamp action → trace #${row.id} (${row.elapsed_ms} ms), activity and trace after removal`,
   );
 } finally {
   try {
-    if (changedRule && (await read(rules))[slot - 1]?.title === title)
-      await success("rule.remove", { slot });
+    if (
+      version &&
+      (await read(rules)).find((r) => r.rule_id === version.rule_id)?.title ===
+        title
+    )
+      await success("rule.remove", version);
     if (changedValues) {
       await setContact(originalContact);
       if ((await read(on)).value !== originalLight)

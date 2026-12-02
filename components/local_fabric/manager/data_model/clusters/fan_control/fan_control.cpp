@@ -106,24 +106,47 @@ CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader,
     return CHIP_ERROR_NOT_FOUND;
 }
 
+property_value property(const cluster_state &storage, unsigned i)
+{
+    const auto &s = *reinterpret_cast<const state *>(storage.bytes);
+    if (i) {
+        bool known = (s.flags & kSettingReported) && !(s.flags & kSettingNull);
+        return {.name = "percent",
+                .unit = "percent",
+                .type = known ? property_type::number : property_type::unknown,
+                .number = double(s.setting),
+                .actions = uint16_t(known)};
+    }
+    property_value v = {.name = "mode"};
+    if (s.flags & kModeReported) {
+        v.type = property_type::text;
+        v.text = mode_name(s.mode);
+        if (s.flags & kSequenceReported) {
+            v.actions = 1;
+            for (unsigned j = 0; j < 7; j++)
+                if (mode_supported(s, j))
+                    v.choices |= 1u << j;
+        }
+    }
+    return v;
+}
 esp_err_t encode_json(const cluster_state *storage, cJSON *properties, cJSON *actions)
 {
-    const auto &current = *reinterpret_cast<const state *>(storage->bytes);
-    cJSON *mode = current.flags & kModeReported ? cJSON_CreateString(mode_name(current.mode)) : cJSON_CreateNull();
-    ESP_RETURN_ON_ERROR(json::add_property(properties, "mode", "enum", mode), "fan_control", "encode mode");
-    const bool has_percent = (current.flags & kSettingReported) && !(current.flags & kSettingNull);
-    const uint8_t percent = current.setting;
-    ESP_RETURN_ON_ERROR(json::number_property(properties, "percent",
-                                              has_percent ? cJSON_CreateNumber(percent) : cJSON_CreateNull(), "percent",
-                                              0, 100),
+    auto mode_value = property(*storage, 0), percent = property(*storage, 1);
+    cJSON *mode = mode_value.text ? cJSON_CreateString(mode_value.text) : cJSON_CreateNull();
+    ESP_RETURN_ON_ERROR(json::add_property(properties, mode_value.name, "enum", mode), "fan_control", "encode mode");
+    const bool has_percent = percent.type == property_type::number;
+    ESP_RETURN_ON_ERROR(json::number_property(properties, percent.name,
+                                              has_percent ? cJSON_CreateNumber(percent.number) : cJSON_CreateNull(),
+                                              percent.unit, 0, 100),
                         "fan_control", "encode percent");
 
-    if ((current.flags & kModeReported) && (current.flags & kSequenceReported)) {
+    if (mode_value.actions) {
         static constexpr const char *modes[] = {"off", "low", "medium", "high", "on", "auto", "smart"};
         const char *supported[7] = {};
         size_t count = 0;
         for (uint8_t value = 0; value < 7; ++value)
-            if (mode_supported(current, value))
+            if (mode_value.choices & (1u << value))
                 supported[count++] = modes[value];
         ESP_RETURN_ON_ERROR(json::set_enum_choices(properties, "mode", cJSON_CreateStringArray(supported, count)),
                             "fan_control", "encode choices");
@@ -196,6 +219,8 @@ const cluster_adapter adapter = {
     .decode_attribute = decode_attribute,
     .encode_json = encode_json,
     .invoke_action = invoke_action,
+    .property = property,
+    .property_count = 2,
 };
 
 } // namespace data_model::clusters::fan_control

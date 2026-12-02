@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #pragma once
-#include "private/manager.h"
+#include "manager/data_model/cluster.h"
 namespace data_model::clusters::temperature_measurement {
 extern const data_model::cluster_adapter adapter;
 }

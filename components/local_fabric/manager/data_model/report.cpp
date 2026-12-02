@@ -3,7 +3,8 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-#include "private/manager.h"
+#include "manager/manager.h"
+#include "private/lock_guard.h"
 
 #include "esp_check.h"
 #include "esp_log.h"
@@ -12,11 +13,11 @@
 #include <app/data-model/Decode.h>
 
 #include <algorithm>
-#include <utility>
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 namespace {
 
@@ -27,38 +28,44 @@ constexpr uint32_t kServerListAttributeId = UINT32_C(0x0001);
 constexpr uint32_t kPartsListAttributeId = UINT32_C(0x0003);
 constexpr uint32_t kTagListAttributeId = UINT32_C(0x0004);
 
-data_model::reported_endpoint *get_endpoint(data_model::report &transaction, uint16_t endpoint_id)
+int endpoint_index(data_model::report &transaction, uint16_t id)
 {
-    for (size_t index = 0; index < transaction.endpoint_count; ++index) {
-        if (transaction.endpoints[index].endpoint_id == endpoint_id) {
-            return &transaction.endpoints[index];
-        }
+    for (size_t i = 0; i < transaction.endpoint_count; i++)
+        if (transaction.endpoint_ids[i] == id)
+            return i;
+    if (transaction.endpoint_count == CONFIG_FABRIC_MANAGER_MAX_ENDPOINTS) {
+        transaction.discard = true;
+        return -1;
     }
-    if (transaction.endpoint_count >= CONFIG_FABRIC_MANAGER_MAX_ENDPOINTS) {
-        transaction.overflowed = true;
+    transaction.endpoint_ids[transaction.endpoint_count] = id;
+    return transaction.endpoint_count++;
+}
+data_model::reported_endpoint *get_endpoint(data_model::report &transaction, uint16_t id)
+{
+    int i = endpoint_index(transaction, id);
+    if (i < 0)
         return nullptr;
-    }
-    auto &endpoint = transaction.endpoints[transaction.endpoint_count++];
-    endpoint.endpoint_id = endpoint_id;
-    return &endpoint;
+    auto *endpoint = &transaction.descriptor->endpoints[i];
+    endpoint->endpoint_id = id;
+    return endpoint;
 }
 
 void remove_device_types(data_model::report &transaction, uint16_t endpoint_id)
 {
     size_t output = 0;
-    for (size_t index = 0; index < transaction.device_type_count; ++index) {
-        if (transaction.device_types[index].endpoint_id != endpoint_id) {
-            transaction.device_types[output++] = transaction.device_types[index];
+    for (size_t index = 0; index < transaction.descriptor->device_type_count; ++index) {
+        if (transaction.descriptor->device_types[index].endpoint_id != endpoint_id) {
+            transaction.descriptor->device_types[output++] = transaction.descriptor->device_types[index];
         }
     }
-    transaction.device_type_count = output;
+    transaction.descriptor->device_type_count = output;
 }
 
 bool record_device_type(data_model::report &transaction, uint16_t endpoint_id, uint32_t device_type)
 {
     size_t endpoint_count = 0;
-    for (size_t index = 0; index < transaction.device_type_count; ++index) {
-        const auto &record = transaction.device_types[index];
+    for (size_t index = 0; index < transaction.descriptor->device_type_count; ++index) {
+        const auto &record = transaction.descriptor->device_types[index];
         if (record.endpoint_id == endpoint_id)
             ++endpoint_count;
         if (record.endpoint_id == endpoint_id && record.device_type == device_type) {
@@ -68,10 +75,10 @@ bool record_device_type(data_model::report &transaction, uint16_t endpoint_id, u
     constexpr size_t kCapacity =
         CONFIG_FABRIC_MANAGER_MAX_ENDPOINTS * CONFIG_FABRIC_MANAGER_MAX_DEVICE_TYPES_PER_ENDPOINT;
     if (endpoint_count >= CONFIG_FABRIC_MANAGER_MAX_DEVICE_TYPES_PER_ENDPOINT ||
-        transaction.device_type_count >= kCapacity) {
+        transaction.descriptor->device_type_count >= kCapacity) {
         return false;
     }
-    transaction.device_types[transaction.device_type_count++] = {
+    transaction.descriptor->device_types[transaction.descriptor->device_type_count++] = {
         .endpoint_id = endpoint_id,
         .device_type = device_type,
     };
@@ -95,29 +102,29 @@ CHIP_ERROR decode_device_type_list(chip::TLV::TLVReader &reader, data_model::rep
 void remove_relationships(data_model::report &transaction, uint16_t parent_endpoint_id)
 {
     size_t output = 0;
-    for (size_t index = 0; index < transaction.relationship_count; ++index) {
-        if (transaction.relationships[index].parent_endpoint_id != parent_endpoint_id) {
-            transaction.relationships[output++] = transaction.relationships[index];
+    for (size_t index = 0; index < transaction.descriptor->relationship_count; ++index) {
+        if (transaction.descriptor->relationships[index].parent_endpoint_id != parent_endpoint_id) {
+            transaction.descriptor->relationships[output++] = transaction.descriptor->relationships[index];
         }
     }
-    transaction.relationship_count = output;
+    transaction.descriptor->relationship_count = output;
 }
 
 bool record_relationship(data_model::report &transaction, uint16_t parent_endpoint_id, uint16_t child_endpoint_id)
 {
     if (parent_endpoint_id == child_endpoint_id)
         return false;
-    for (size_t index = 0; index < transaction.relationship_count; ++index) {
-        const auto &relationship = transaction.relationships[index];
+    for (size_t index = 0; index < transaction.descriptor->relationship_count; ++index) {
+        const auto &relationship = transaction.descriptor->relationships[index];
         if (relationship.parent_endpoint_id == parent_endpoint_id &&
             relationship.child_endpoint_id == child_endpoint_id) {
             return true;
         }
     }
-    if (transaction.relationship_count >= CONFIG_FABRIC_MANAGER_MAX_REPORT_RELATIONSHIPS) {
+    if (transaction.descriptor->relationship_count >= CONFIG_FABRIC_MANAGER_MAX_REPORT_RELATIONSHIPS) {
         return false;
     }
-    transaction.relationships[transaction.relationship_count++] = {
+    transaction.descriptor->relationships[transaction.descriptor->relationship_count++] = {
         .parent_endpoint_id = parent_endpoint_id,
         .child_endpoint_id = child_endpoint_id,
     };
@@ -261,7 +268,7 @@ CHIP_ERROR record_descriptor(chip::TLV::TLVReader &reader, data_model::report &t
 bool copy_committed_state(fabric_manager_handle_t manager, uint64_t node_id, uint16_t endpoint_id,
                           const data_model::cluster_adapter *adapter, data_model::cluster_state *out_state)
 {
-    data_model::lock_guard lock(manager->state_mutex);
+    fabric::lock_guard lock(manager->state_mutex);
     for (size_t endpoint_index = 0; endpoint_index < manager->set.endpoint_count; ++endpoint_index) {
         const auto &endpoint = manager->set.endpoints[endpoint_index];
         const auto &device = manager->set.devices[endpoint.device_index];
@@ -284,6 +291,7 @@ data_model::reported_cluster *get_report_cluster(fabric_manager_handle_t manager
                                                  const data_model::cluster_adapter *adapter)
 {
     size_t endpoint_cluster_count = 0;
+
     for (size_t cluster_index = 0; cluster_index < transaction.cluster_count; ++cluster_index) {
         auto &cluster = transaction.clusters[cluster_index];
         if (cluster.endpoint_id == endpoint_id)
@@ -292,31 +300,21 @@ data_model::reported_cluster *get_report_cluster(fabric_manager_handle_t manager
             return &cluster;
         }
     }
-    if (endpoint_cluster_count >= CONFIG_FABRIC_MANAGER_MAX_CLUSTERS_PER_ENDPOINT ||
-        transaction.cluster_count >= MANAGER_REPORT_CLUSTERS_MAX) {
-        transaction.overflowed = true;
+
+    if (endpoint_cluster_count >= CONFIG_FABRIC_MANAGER_MAX_CLUSTERS_PER_ENDPOINT) {
+        transaction.discard = true;
         return nullptr;
     }
-    if (transaction.cluster_count == transaction.cluster_capacity) {
-        const size_t capacity = std::min<size_t>(2 * transaction.cluster_capacity, MANAGER_REPORT_CLUSTERS_MAX);
-        auto *larger = fabric_new_array<data_model::reported_cluster>(capacity);
-        if (!larger) {
-            transaction.overflowed = true; // Never commit a partial report.
-            return nullptr;
-        }
-        for (size_t i = 0; i < transaction.cluster_count; ++i)
-            larger[i] = std::move(transaction.clusters[i]);
-        if (transaction.clusters != transaction.local_clusters)
-            fabric_delete_array(transaction.clusters, transaction.cluster_capacity);
-        transaction.clusters = larger;
-        transaction.cluster_capacity = capacity;
+    auto *cluster = transaction.append_cluster();
+    if (!cluster) {
+        transaction.discard = true;
+        return nullptr;
     }
-    auto &cluster = transaction.clusters[transaction.cluster_count++];
-    cluster.endpoint_id = endpoint_id;
-    cluster.adapter_index = static_cast<uint8_t>(index);
-    if (!transaction.priming)
-        copy_committed_state(manager, transaction.node_id, endpoint_id, adapter, &cluster.state);
-    return &cluster;
+    cluster->endpoint_id = endpoint_id;
+    cluster->adapter_index = static_cast<uint8_t>(index);
+    if (!transaction.initial_report)
+        copy_committed_state(manager, transaction.node_id, endpoint_id, adapter, &cluster->state);
+    return cluster;
 }
 
 CHIP_ERROR record_cluster_attribute(fabric_manager_handle_t manager, chip::TLV::TLVReader &reader,
@@ -328,11 +326,13 @@ CHIP_ERROR record_cluster_attribute(fabric_manager_handle_t manager, chip::TLV::
         return CHIP_NO_ERROR;
     const size_t index = adapter_index(adapter);
     VerifyOrReturnError(index < data_model::cluster_count(), CHIP_ERROR_INTERNAL);
-    auto *endpoint = get_endpoint(transaction, endpoint_id);
-    VerifyOrReturnError(endpoint != nullptr, CHIP_ERROR_BUFFER_TOO_SMALL);
-    if (!endpoint->server_list_reported && index < 32U) {
-        endpoint->cluster_mask |= UINT32_C(1) << index;
-    }
+    if (transaction.initial_report) {
+        auto *endpoint = get_endpoint(transaction, endpoint_id);
+        VerifyOrReturnError(endpoint, CHIP_ERROR_BUFFER_TOO_SMALL);
+        if (!endpoint->server_list_reported)
+            endpoint->cluster_mask |= UINT32_C(1) << index;
+    } else if (endpoint_index(transaction, endpoint_id) < 0)
+        return CHIP_ERROR_BUFFER_TOO_SMALL;
     auto *cluster = get_report_cluster(manager, transaction, endpoint_id, index, adapter);
     VerifyOrReturnError(cluster != nullptr, CHIP_ERROR_BUFFER_TOO_SMALL);
     data_model::cluster_state decoded = cluster->state;
@@ -392,7 +392,7 @@ esp_err_t commit_snapshot(fabric_manager_handle_t manager, const data_model::rep
     data_model::device_set replacement = {};
     esp_err_t error = ESP_OK;
     {
-        data_model::lock_guard lock(manager->state_mutex);
+        fabric::lock_guard lock(manager->state_mutex);
         const auto previous_next_id = manager->next_device_id;
         error = data_model::model::replace_node(manager, transaction, &replacement);
         const bool identities_changed = error == ESP_OK && !same_identities(manager->set, replacement);
@@ -419,12 +419,37 @@ esp_err_t commit_snapshot(fabric_manager_handle_t manager, const data_model::rep
 
 } // namespace
 
+data_model::reported_cluster *data_model::report::append_cluster()
+{
+    if (cluster_count >= MANAGER_REPORT_CLUSTERS_MAX)
+        return nullptr;
+    if (cluster_count == cluster_capacity) {
+        const size_t capacity = std::min<size_t>(2 * cluster_capacity, MANAGER_REPORT_CLUSTERS_MAX);
+        auto *larger = fabric_new_array<reported_cluster>(capacity);
+        if (!larger)
+            return nullptr;
+        for (size_t i = 0; i < cluster_count; ++i) larger[i] = std::move(clusters[i]);
+        if (clusters != local_clusters)
+            fabric_delete_array(clusters, cluster_capacity);
+        clusters = larger;
+        cluster_capacity = capacity;
+    }
+    return &clusters[cluster_count++];
+}
+
+data_model::report::~report()
+{
+    fabric_delete_array(descriptor, 1);
+    if (clusters != local_clusters)
+        fabric_delete_array(clusters, cluster_capacity);
+}
+
 void data_model::free_report(report *transaction)
 {
     fabric_delete_array(transaction, 1);
 }
 
-void data_model::report_begin(fabric_core_handle_t, uint64_t node_id, bool priming, void *user_ctx)
+void data_model::report_begin(fabric_core_handle_t, uint64_t node_id, bool initial_report, void *user_ctx)
 {
     auto manager = static_cast<fabric_manager_handle_t>(user_ctx);
     if (!manager || find_report(manager, node_id))
@@ -432,7 +457,11 @@ void data_model::report_begin(fabric_core_handle_t, uint64_t node_id, bool primi
     auto *transaction = fabric_new_array<data_model::report>(1);
     if (transaction) {
         transaction->node_id = node_id;
-        transaction->priming = priming;
+        transaction->initial_report = initial_report;
+        if (initial_report) {
+            transaction->descriptor = fabric_new_array<report_descriptor>(1);
+            transaction->discard = !transaction->descriptor;
+        }
         transaction->next = manager->reports;
         manager->reports = transaction;
     }
@@ -444,20 +473,24 @@ void data_model::attribute_reported(fabric_core_handle_t, const core_attribute_r
     if (!manager || !report || !report->data || report->error != CHIP_NO_ERROR)
         return;
     auto *transaction = find_report(manager, report->path.endpoint.node_id);
-    if (!transaction || transaction->overflowed || transaction->descriptor_invalid) {
+    if (!transaction || transaction->discard) {
         return;
     }
     chip::TLV::TLVReader reader = *report->data;
     CHIP_ERROR error = CHIP_NO_ERROR;
     if (report->path.cluster_id == kDescriptorClusterId) {
-        error = record_descriptor(reader, *transaction, report->path.endpoint.endpoint_id, report->path.attribute_id);
+        if (!transaction->descriptor)
+            transaction->descriptor = fabric_new_array<report_descriptor>(1);
+        error = !transaction->descriptor
+            ? CHIP_ERROR_NO_MEMORY
+            : record_descriptor(reader, *transaction, report->path.endpoint.endpoint_id, report->path.attribute_id);
         if (error != CHIP_NO_ERROR)
-            transaction->descriptor_invalid = true;
+            transaction->discard = true;
     } else {
         error = record_cluster_attribute(manager, reader, *transaction, report->path.endpoint.endpoint_id,
                                          report->path.cluster_id, report->path.attribute_id);
         if (error == CHIP_ERROR_BUFFER_TOO_SMALL) {
-            transaction->overflowed = true;
+            transaction->discard = true;
         }
     }
     if (error != CHIP_NO_ERROR) {
@@ -466,25 +499,27 @@ void data_model::attribute_reported(fabric_core_handle_t, const core_attribute_r
     }
 }
 
-void data_model::report_end(fabric_core_handle_t, uint64_t node_id, esp_err_t error, bool snapshot_complete,
-                            void *user_ctx)
+esp_err_t data_model::report_end(fabric_core_handle_t, uint64_t node_id, esp_err_t error, void *user_ctx)
 {
     auto manager = static_cast<fabric_manager_handle_t>(user_ctx);
     if (!manager)
-        return;
+        return ESP_ERR_INVALID_ARG;
     auto *transaction = take_report(manager, node_id);
     if (!transaction)
-        return;
+        return ESP_ERR_NO_MEM;
 
-    if (error != ESP_OK || transaction->overflowed || transaction->descriptor_invalid) {
+    if (transaction->discard && error == ESP_OK)
+        error = ESP_FAIL;
+    if (error != ESP_OK) {
         ESP_LOGW(kTag, "discard report for node 0x%016" PRIx64, transaction->node_id);
-    } else if (snapshot_complete) {
+    } else if (transaction->initial_report) {
         error = commit_snapshot(manager, *transaction);
         if (error != ESP_OK)
             ESP_LOGE(kTag, "failed to commit snapshot: %s", esp_err_to_name(error));
     } else {
-        lock_guard lock(manager->state_mutex);
+        fabric::lock_guard lock(manager->state_mutex);
         manager_signal_changes(manager, model::apply(manager, *transaction));
     }
     free_report(transaction);
+    return error;
 }

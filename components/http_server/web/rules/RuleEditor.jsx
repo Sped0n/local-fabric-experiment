@@ -1,12 +1,6 @@
-import { onCleanup, createSignal, createMemo, For, Show } from "solid-js";
-import {
-  rules,
-  setRules,
-  localActions,
-  mcp,
-  attempt,
-  setNotice,
-} from "../connection.js";
+import { createSignal, createMemo, For, Show } from "solid-js";
+import { rules, setRules, localActions, mcp } from "../connection.js";
+import { showToast } from "../Toast.jsx";
 import { Glyph } from "../Glyph.jsx";
 import { parameters } from "../fields.jsx";
 import { describePath, pathKey, paths } from "./PropertyFields.jsx";
@@ -49,8 +43,7 @@ export function RuleEditor(p) {
               <div>
                 <h1>Automation</h1>
                 <p>
-                  {rules().filter(Boolean).length}{" "}
-                  {rules().filter(Boolean).length === 1 ? "rule" : "rules"} ·{" "}
+                  {rules().length} {rules().length === 1 ? "rule" : "rules"} ·{" "}
                   {rules().filter((r) => r?.enabled).length} enabled
                 </p>
               </div>
@@ -59,7 +52,7 @@ export function RuleEditor(p) {
                   Run history
                 </a>
                 <Show
-                  when={rules().includes(null)}
+                  when={rules().length < 32}
                   fallback={<small>Rule limit reached</small>}
                 >
                   <a class="primary-link" href="#automation/new">
@@ -69,10 +62,7 @@ export function RuleEditor(p) {
               </div>
             </div>
             <ul class="rule-list">
-              <For
-                each={rules().filter(Boolean)}
-                fallback={<li>No rules yet.</li>}
-              >
+              <For each={rules()} fallback={<li>No rules yet.</li>}>
                 {(row) => (
                   <li>
                     <a href={"#automation/" + row.rule_id}>
@@ -152,12 +142,17 @@ function Editor(p) {
         },
   );
   const [busy, setBusy] = createSignal(false),
-    [naming, setNaming] = createSignal(!original);
-  let closed = false,
-    baseline = original;
-  onCleanup(() => {
-    closed = true;
-  });
+    [naming, setNaming] = createSignal(!original),
+    [error, setError] = createSignal("");
+  let baseline = original;
+  async function edit(operation) {
+    setError("");
+    try {
+      await operation();
+    } catch (e) {
+      setError(e.message);
+    }
+  }
   const props = createMemo(propertyOptions),
     actions = createMemo(() => [
       ...paths("actions"),
@@ -169,40 +164,30 @@ function Editor(p) {
     ]);
   async function commit(definition) {
     if (busy()) return;
+    const route = location.hash;
     setBusy(true);
     try {
-      const rows = await mcp.read("fabric://automation/rules");
-      const index =
-        p.id === "new"
-          ? rows.indexOf(null)
-          : rows.findIndex((row) => row?.rule_id === Number(p.id));
-      if (index < 0)
-        throw Error(
-          p.id === "new"
-            ? "All rule slots are in use."
-            : "This rule no longer exists.",
-        );
-      if (
-        original &&
-        ["enabled", "title", "source", "editor", "when", "independent"].some(
-          (k) =>
-            JSON.stringify(rows[index]?.[k]) !== JSON.stringify(baseline?.[k]),
-        )
-      )
-        throw Error("This rule changed on the board. Reopen it before saving.");
-      if (closed) return;
-      if (definition)
-        await mcp.call("rule.save", { slot: index + 1, definition });
-      else await mcp.call("rule.remove", { slot: index + 1 });
+      const expected = baseline
+        ? { rule_id: baseline.rule_id, revision: baseline.revision }
+        : {};
+      const saved = definition
+        ? JSON.parse(
+            await mcp.call(baseline ? "rule.update" : "rule.create", {
+              ...expected,
+              definition,
+            }),
+          )
+        : await mcp.call("rule.remove", expected);
+      if (definition) baseline = saved;
       const updated = await mcp.read("fabric://automation/rules");
-      if (!closed && location.hash.startsWith("#automation/")) {
+      if (location.hash === route) {
         if (!definition) location.hash = "automation";
         else if (p.id === "new")
-          location.replace("#automation/" + updated[index].rule_id);
+          location.replace("#automation/" + saved.rule_id);
       }
-      baseline = updated[index];
+
       setRules(updated);
-      setNotice(definition ? "Rule saved on board" : "Rule deleted");
+      showToast(definition ? "Rule saved" : "Rule deleted");
     } finally {
       setBusy(false);
     }
@@ -282,7 +267,7 @@ function Editor(p) {
         }
         onSubmit={(e) => {
           e.preventDefault();
-          attempt(() => save(e.currentTarget));
+          edit(() => save(e.currentTarget));
         }}
       >
         <div class="rule-identity">
@@ -383,6 +368,7 @@ function Editor(p) {
           />
         </Show>
 
+        <output aria-live="polite">{error()}</output>
         <div class="editor-footer">
           <button class="primary" disabled={busy()}>
             Save rule
@@ -435,7 +421,7 @@ function Editor(p) {
                 class="danger"
                 disabled={busy()}
                 onClick={() => {
-                  if (confirm("Delete this rule?")) attempt(() => commit(null));
+                  if (confirm("Delete this rule?")) edit(() => commit(null));
                 }}
               >
                 Delete rule
@@ -449,9 +435,6 @@ function Editor(p) {
             </Show>
           </div>
         </details>
-        <Show when={existing()?.diagnostic}>
-          <small>{existing().diagnostic}</small>
-        </Show>
       </form>
     </div>
   );

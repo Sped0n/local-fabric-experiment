@@ -31,14 +31,25 @@ CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader,
     current.half_percent = value.IsNull() ? 0 : value.Value();
     return CHIP_NO_ERROR;
 }
+property_value property(const cluster_state &storage, unsigned)
+{
+    const auto &s = *reinterpret_cast<const state *>(storage.bytes);
+    return {.name = "battery_percent",
+            .unit = "percent",
+            .type = s.reported && !s.is_null ? property_type::number : property_type::unknown,
+            .number = double((s.half_percent + 1U) / 2U)};
+}
 esp_err_t encode_json(const data_model::cluster_state *storage, cJSON *properties, cJSON *)
 {
-    const auto &current = *reinterpret_cast<const state *>(storage->bytes);
-    cJSON *value = current.reported && !current.is_null ? cJSON_CreateNumber((current.half_percent + 1U) / 2U)
-                                                        : cJSON_CreateNull();
-    return json::number_property(properties, "battery_percent", value, "percent", 0, 100, 2);
+    const auto v = property(*storage, 0);
+    return json::number_property(properties, v.name,
+                                 v.type == property_type::number ? cJSON_CreateNumber(v.number) : cJSON_CreateNull(),
+                                 v.unit, 0, 100, 2);
 }
 } // namespace
-const data_model::cluster_adapter adapter = {
-    .key = "power_source", .cluster_id = kClusterId, .decode_attribute = decode_attribute, .encode_json = encode_json};
+const data_model::cluster_adapter adapter = {.key = "power_source",
+                                             .cluster_id = kClusterId,
+                                             .decode_attribute = decode_attribute,
+                                             .encode_json = encode_json,
+                                             .property = property};
 } // namespace data_model::clusters::power_source

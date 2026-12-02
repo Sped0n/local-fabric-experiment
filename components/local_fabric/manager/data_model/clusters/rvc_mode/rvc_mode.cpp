@@ -131,19 +131,26 @@ CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader,
     return CHIP_NO_ERROR;
 }
 
+property_value property(const cluster_state &storage, unsigned)
+{
+    const auto &s = *reinterpret_cast<const state *>(storage.bytes);
+    return {
+        .name = "mode", .type = s.reported ? property_type::number : property_type::unknown, .number = double(s.mode)};
+}
 esp_err_t encode_json(const cluster_state *storage, cJSON *properties, cJSON *actions)
 {
-    const auto &current = *reinterpret_cast<const state *>(storage->bytes);
+    const auto current = property(*storage, 0);
     const cJSON *modes = storage->metadata.get();
-    const cJSON *choice = current.reported ? find_mode(modes, current.mode) : nullptr;
+    const cJSON *choice = current.type == property_type::number ? find_mode(modes, current.number) : nullptr;
     const cJSON *label = choice ? cJSON_GetObjectItemCaseSensitive(choice, "label") : nullptr;
-    ESP_RETURN_ON_ERROR(json::add_property(properties, "mode", "enum",
-                                           current.reported ? cJSON_CreateNumber(current.mode) : cJSON_CreateNull()),
+    ESP_RETURN_ON_ERROR(json::add_property(properties, current.name, "enum",
+                                           current.type == property_type::number ? cJSON_CreateNumber(current.number)
+                                                                                 : cJSON_CreateNull()),
                         "rvc_mode", "encode mode");
-    if (current.reported) {
+    if (current.type == property_type::number) {
         cJSON *mode = cJSON_GetObjectItemCaseSensitive(properties, "mode");
         char fallback[18];
-        snprintf(fallback, sizeof(fallback), "Mode %u", current.mode);
+        snprintf(fallback, sizeof(fallback), "Mode %u", (unsigned)current.number);
         if (!cJSON_AddStringToObject(mode, "label", label ? label->valuestring : fallback))
             return ESP_ERR_NO_MEM;
     }
@@ -203,6 +210,7 @@ const cluster_adapter run_mode_adapter = {
     .decode_attribute = decode_attribute<kRunModeClusterId>,
     .encode_json = encode_json,
     .invoke_action = invoke_action<kRunModeClusterId>,
+    .property = property,
 };
 
 const cluster_adapter clean_mode_adapter = {
@@ -211,6 +219,7 @@ const cluster_adapter clean_mode_adapter = {
     .decode_attribute = decode_attribute<kCleanModeClusterId>,
     .encode_json = encode_json,
     .invoke_action = invoke_action<kCleanModeClusterId>,
+    .property = property,
 };
 
 } // namespace data_model::clusters::rvc_mode

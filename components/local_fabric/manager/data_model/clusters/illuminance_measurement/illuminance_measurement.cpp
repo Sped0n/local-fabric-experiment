@@ -29,20 +29,26 @@ CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader,
     current.measured_value = value.IsNull() ? 0 : value.Value();
     return CHIP_NO_ERROR;
 }
+property_value property(const cluster_state &storage, unsigned)
+{
+    const auto &s = *reinterpret_cast<const state *>(storage.bytes);
+    return {.name = "illuminance_lux",
+            .unit = "lux",
+            .type = s.reported && !s.is_null ? property_type::number : property_type::unknown,
+            .number = s.measured_value == 0 ? 0 : std::round(std::pow(10.0, (s.measured_value - 1.0) / 10000.0))};
+}
 esp_err_t encode_json(const data_model::cluster_state *storage, cJSON *properties, cJSON *)
 {
-    const auto &current = *reinterpret_cast<const state *>(storage->bytes);
-    cJSON *value = cJSON_CreateNull();
-    if (current.reported && !current.is_null) {
-        const double lux = current.measured_value == 0 ? 0.0 : std::pow(10.0, (current.measured_value - 1.0) / 10000.0);
-        cJSON_Delete(value);
-        value = cJSON_CreateNumber(lux);
-    }
-    return json::number_property(properties, "illuminance_lux", value, "lux", 0, 3575197);
+    const auto v = property(*storage, 0);
+    esp_err_t err = json::number_property(
+        properties, v.name, v.type == property_type::number ? cJSON_CreateNumber(v.number) : cJSON_CreateNull(), v.unit,
+        0, 3575197, 1);
+    return err;
 }
 } // namespace
 const data_model::cluster_adapter adapter = {.key = "illuminance_measurement",
                                              .cluster_id = kClusterId,
                                              .decode_attribute = decode_attribute,
-                                             .encode_json = encode_json};
+                                             .encode_json = encode_json,
+                                             .property = property};
 } // namespace data_model::clusters::illuminance_measurement

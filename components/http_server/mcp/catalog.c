@@ -105,8 +105,13 @@ static const tool_t tools[] = {
     {"device.remove", "Remove the whole Matter node, including sibling devices", "/remove", {{"device_id", "integer"}}},
     {"commission.start", "Start on-network commissioning", "/commission", {{"code", "string"}}},
     {"commission.cancel", "Cancel active commissioning", "/cancel", {{0}}},
-    {"rule.save", "Validate and commit a rule", NULL, {{"slot", "integer"}, {"definition", "object"}}, true},
-    {"rule.remove", "Remove a saved rule", NULL, {{"slot", "integer"}}, true}};
+    {"rule.create", "Create a rule and return its ID and revision", NULL, {{"definition", "object"}}, true},
+    {"rule.update",
+     "Replace the specified revision",
+     NULL,
+     {{"rule_id", "integer"}, {"revision", "integer"}, {"definition", "object"}},
+     true},
+    {"rule.remove", "Remove the specified revision", NULL, {{"rule_id", "integer"}, {"revision", "integer"}}, true}};
 static bool describe(cJSON *list, const tool_t *tool)
 {
     cJSON *obj = cJSON_CreateObject();
@@ -134,9 +139,8 @@ static bool describe(cJSON *list, const tool_t *tool)
             continue;
         }
         cJSON *p = cJSON_AddObjectToObject(props, a->name);
-        if (!strcmp(a->name, "slot") &&
-            (!cJSON_AddNumberToObject(p, "minimum", 1) ||
-             !cJSON_AddNumberToObject(p, "maximum", FABRIC_AUTOMATION_SLOTS)))
+        if ((!strcmp(a->name, "rule_id") || !strcmp(a->name, "revision")) &&
+            (!cJSON_AddNumberToObject(p, "minimum", 1) || !cJSON_AddNumberToObject(p, "maximum", UINT32_MAX)))
             return false;
         if (!p || !cJSON_AddStringToObject(p, "type", a->type) ||
             !cJSON_AddItemToArray(req, cJSON_CreateString(a->name)))
@@ -290,17 +294,27 @@ static esp_err_t call_tool(httpd_req_t *r, const char *id, const char *name, con
             manager, (uint32_t)cJSON_GetObjectItemCaseSensitive(args, "device_id")->valuedouble, &json);
 #if CONFIG_FABRIC_AUTOMATION
     else {
-        int slot = cJSON_GetObjectItemCaseSensitive(args, "slot")->valueint;
-        if (slot >= 1 && slot <= FABRIC_AUTOMATION_SLOTS) {
-            if (!strcmp(name, "rule.remove"))
-                err = fabric_automation_save(automation, slot, NULL, diagnostic, sizeof(diagnostic));
-            else {
-                char *definition = cJSON_PrintUnformatted(cJSON_GetObjectItemCaseSensitive(args, "definition"));
-                err = definition ? fabric_automation_save(automation, slot, definition, diagnostic, sizeof(diagnostic))
-                                 : ESP_ERR_NO_MEM;
-                cJSON_free(definition);
-            }
+        const cJSON *id_arg = cJSON_GetObjectItemCaseSensitive(args, "rule_id"),
+                    *revision = cJSON_GetObjectItemCaseSensitive(args, "revision"),
+                    *def = cJSON_GetObjectItemCaseSensitive(args, "definition");
+        fabric_rule_version_t expected = {0}, committed = {0};
+        if (id_arg) {
+            expected.id = (uint32_t)id_arg->valuedouble;
+            expected.revision = (uint32_t)revision->valuedouble;
         }
+        char *body = def ? cJSON_PrintUnformatted(def) : NULL;
+        if (id_arg && (!expected.id || !expected.revision))
+            err = ESP_ERR_INVALID_ARG;
+        else
+            err = def && !body
+                ? ESP_ERR_NO_MEM
+                : fabric_automation_write(automation, expected, body, &committed, diagnostic, sizeof(diagnostic));
+        cJSON_free(body);
+        if (err == ESP_OK && def)
+            snprintf(diagnostic, sizeof(diagnostic), "{\"rule_id\":%lu,\"revision\":%lu}", (unsigned long)committed.id,
+                     (unsigned long)committed.revision);
+        else if (err == ESP_OK)
+            diagnostic[0] = 0;
     }
 #endif
     const char *message = err == ESP_OK ? (json                                                       ? json
@@ -308,6 +322,8 @@ static esp_err_t call_tool(httpd_req_t *r, const char *id, const char *name, con
                                                                                                       : "accepted")
         : diagnostic[0]                 ? diagnostic
                                         : esp_err_to_name(err);
+    if (err == ESP_OK && diagnostic[0])
+        message = diagnostic;
     char *quoted = quote_text(message);
     free(json);
     const char *parts[] = {"{\"resultType\":\"complete\",\"isError\":", err == ESP_OK ? "false" : "true",

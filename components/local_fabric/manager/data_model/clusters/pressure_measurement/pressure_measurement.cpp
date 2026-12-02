@@ -1,8 +1,9 @@
 #include "pressure_measurement.h"
-#include "private/manager.h"
 #include <app/data-model/Decode.h>
 #include <app/data-model/Nullable.h>
+#include <cmath>
 #include <cstring>
+#include "manager/data_model/cluster.h"
 
 namespace data_model::clusters::pressure_measurement {
 namespace {
@@ -24,14 +25,22 @@ CHIP_ERROR decode(uint32_t id, chip::TLV::TLVReader &reader, cluster_state *stat
     memcpy(state->bytes, &m, sizeof(m));
     return CHIP_NO_ERROR;
 }
-esp_err_t encode(const cluster_state *state, cJSON *properties, cJSON *)
+property_value property(const cluster_state &storage, unsigned)
 {
     measurement m;
-    memcpy(&m, state->bytes, sizeof(m));
-    return json::number_property(properties, "pressure_hpa",
-                                 m.known ? cJSON_CreateNumber(m.hectopascals) : cJSON_CreateNull(), "hectopascals",
-                                 -32767, 32767);
+    memcpy(&m, storage.bytes, sizeof(m));
+    return {.name = "pressure_hpa",
+            .unit = "hectopascals",
+            .type = m.known ? property_type::number : property_type::unknown,
+            .number = double(m.hectopascals)};
+}
+esp_err_t encode(const cluster_state *storage, cJSON *properties, cJSON *)
+{
+    const auto v = property(*storage, 0);
+    return json::number_property(properties, v.name,
+                                 v.type == property_type::number ? cJSON_CreateNumber(v.number) : cJSON_CreateNull(),
+                                 v.unit, -32767, 32767, 1);
 }
 } // namespace
-const cluster_adapter adapter = {"pressure_measurement", 0x0403, decode, encode, nullptr};
+const cluster_adapter adapter = {"pressure_measurement", 0x0403, decode, encode, nullptr, property};
 } // namespace data_model::clusters::pressure_measurement

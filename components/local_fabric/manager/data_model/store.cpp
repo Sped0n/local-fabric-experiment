@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-#include "private/manager.h"
+#include "manager/manager.h"
 
 #include "esp_check.h"
 

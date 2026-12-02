@@ -1,5 +1,5 @@
 #pragma once
-#include "fabric_automation.h"
+#include "esp_err.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <time.h>
@@ -13,14 +13,14 @@ typedef struct {
 typedef struct {
     double value;
     time_t observed;
-    uint32_t epoch; // New location or gap in observations: do not compare across it.
+    uint32_t baseline_id; // New location or gap in observations: do not compare across it.
 } weather_reading_t;
 typedef struct {
     weather_location_t location;
     weather_reading_t readings[WEATHER_COUNT];
 } weather_snapshot_t;
 typedef struct weather_service *weather_t;
-esp_err_t weather_start(fabric_automation_t owner, weather_t *out);
+esp_err_t weather_start(void (*changed)(void *), void *ctx, weather_t *out);
 void weather_stop(weather_t service);
 char *weather_json(weather_t service);
 // NULL clears the saved location and stops polling.

@@ -109,13 +109,20 @@ const note = (await client.read("fabric://automation/actions")).find(
 assert.equal(note.arguments.text.type, "string");
 assert(note.description);
 const tools = (await (await post("tools/list", {})).json()).result.tools;
-const schema = tools.find((t) => t.name === "rule.save").inputSchema.properties;
+const schema = tools.find((t) => t.name === "rule.update").inputSchema
+  .properties;
 assert.equal(schema.slot.maximum, 32);
 assert(schema.definition.required.includes("when"));
 const signal = AbortSignal.timeout(20000);
 // Both clients start at request ID 1. Stream lifetimes must still be independent.
-const first = createClient(token, url).watch([uri], AbortSignal.any([a.signal, signal])),
-  second = createClient(token, url).watch([uri], AbortSignal.any([b.signal, signal]));
+const first = createClient(token, url).watch(
+    [uri],
+    AbortSignal.any([a.signal, signal]),
+  ),
+  second = createClient(token, url).watch(
+    [uri],
+    AbortSignal.any([b.signal, signal]),
+  );
 try {
   for (const s of [first, second])
     assert.deepEqual((await s.next()).value, { initial: true, uris: [uri] });

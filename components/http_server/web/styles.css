@@ -176,6 +176,24 @@
     display: flex;
     height: 100dvh;
   }
+  .toast {
+    position: fixed;
+    z-index: 10;
+    bottom: calc(1rem + env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(20rem, calc(100% - 2rem));
+    pointer-events: none;
+  }
+  .toast button {
+    width: 100%;
+    padding: 0.75rem 1rem;
+    background: #182920;
+    color: #68d391;
+    border-color: rgb(104 211 145 / 25%);
+    box-shadow: 0 12px 40px rgb(0 0 0 / 45%);
+    pointer-events: auto;
+  }
   .workspace {
     flex: 1;
     min-width: 0;

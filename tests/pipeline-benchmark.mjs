@@ -1,3 +1,4 @@
+import { ruleClient } from "./rule-client.mjs";
 // Destructive to fixture state only. Reserve the free rule slots and use a disposable contact/light.
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
@@ -50,17 +51,10 @@ assert.equal(typeof initialDoor, "boolean");
 assert.equal(typeof initialLamp, "boolean");
 const rules = () => read("automation/rules"),
   runs = async () => (await read("automation/runs")).finished;
-const free = (await rules()).flatMap((r, i) => (r ? [] : [i + 1]));
-const count = Number(process.argv[2] ?? free.length),
-  rounds = Number(process.argv[3] ?? 6);
-assert(Number.isInteger(count) && count > 0 && count <= free.length);
-assert(Number.isInteger(rounds) && rounds > 0);
-assert(
-  (await read("automation/runs")).capacity >= count,
-  "need trace capacity for one full batch",
-);
-const owner = `pipeline-${Date.now()}-`,
-  slots = free.slice(0, count);
+const available = 32 - (await rules()).length;
+assert(count <= available, "not enough free rules");
+const writer = ruleClient(c),
+  ids = [];
 const note = (step) =>
   `automation.invoke_local('demo.enqueue_note',{text='${step}'})`;
 function definition(i) {
@@ -136,8 +130,7 @@ try {
   if (initialDoor) await setDoor(false);
   if (initialLamp) await setLamp(false);
   for (let i = 0; i < count; i++) {
-    assert.equal((await rules())[slots[i] - 1], null);
-    await c.call("rule.save", { slot: slots[i], definition: definition(i) });
+    ids.push(await writer.create(definition(i)));
   }
   await sleep(300);
   for (let j = 0; j < rounds; j++) {
@@ -149,7 +142,7 @@ try {
       );
       return x.length >= count ? x : false;
     }, "terminal traces");
-    assert.deepEqual(new Set(rr.map((r) => r.slot)), new Set(slots));
+    assert.deepEqual(new Set(rr.map((r) => r.rule_id)), new Set(ids));
     assert.equal(rr.length, count);
     assert(
       rr.every((r) => r.outcome === "completed" && r.elapsed_ms >= 2000),
@@ -203,9 +196,7 @@ try {
   }
   console.log(JSON.stringify({ count, rounds, samples }));
 } finally {
-  for (const [i, r] of (await rules()).entries())
-    if (slots.includes(i + 1) && r?.title?.startsWith(owner))
-      await c.call("rule.remove", { slot: i + 1 });
+  await writer.clear();
   if ((await get(door)) !== initialDoor) await setDoor(initialDoor);
   if ((await get(lamp)) !== initialLamp) await setLamp(initialLamp);
 }

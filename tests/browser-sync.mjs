@@ -1,5 +1,5 @@
-// Firefox WebDriver smoke test for the Chipmunk contact + light fixture. Uses rule slot 2.
-// Requires an empty slot 2, a writable fixture command FIFO, and a running geckodriver.
+// Firefox WebDriver smoke test for the Chipmunk contact + light fixture. Creates a temporary rule.
+// Requires a writable fixture command FIFO, and a running geckodriver.
 import assert from "node:assert/strict";
 import { createClient } from "../components/http_server/web/mcp.js";
 import { writeFile } from "node:fs/promises";
@@ -34,8 +34,12 @@ async function driver(
   return value;
 }
 const mcp = createClient(token, url);
-const slotRule = async () => (await mcp.read("fabric://automation/rules"))[1];
-assert.equal(await slotRule(), null, "slot 2 must be unused");
+const testTitle = "Browser contact ≥ threshold";
+const testRule = async () =>
+  (await mcp.read("fabric://automation/rules")).find(
+    (r) => r.title === testTitle,
+  );
+assert(!(await testRule()), "test title already in use");
 const { devices } = await mcp.read("fabric://devices/state");
 let sensor, light;
 for (const [id, { endpoints }] of Object.entries(devices)) {
@@ -377,9 +381,9 @@ try {
     watchPath("illuminance_measurement", "illuminance_lux") ?? null,
     watchPath("rvc_run_mode", "mode") ?? null,
   );
-  await until(async () => Boolean(await slotRule()), "visual rule saved");
+  await until(async () => Boolean(await testRule()), "visual rule saved");
   installed = true;
-  const saved = await slotRule();
+  const saved = await testRule();
   assert.deepEqual(
     saved.editor.conditions.map((c) => c.op),
     ["true", "false", ">="],
@@ -389,8 +393,9 @@ try {
   assert.match(saved.source, /matter\.invoke_action/);
   // An invalid source cannot replace a valid rule; the board compiles, but never executes on save.
   await assert.rejects(
-    mcp.call("rule.save", {
-      slot: 2,
+    mcp.call("rule.update", {
+      rule_id: saved.rule_id,
+      revision: saved.revision,
       definition: { enabled: true, when: saved.when, source: "not Lua !" },
     }),
   );
@@ -418,10 +423,10 @@ try {
     sensor,
   );
   await until(
-    async () => (await slotRule())?.source === source,
+    async () => (await testRule())?.source === source,
     "raw rule saved",
   );
-  const raw = await slotRule();
+  const raw = await testRule();
   assert(!raw.editor);
   assert.equal(raw.when.device, sensor);
   assert(
@@ -449,10 +454,10 @@ try {
     light,
   );
   await until(
-    async () => Array.isArray((await slotRule())?.when),
+    async () => Array.isArray((await testRule())?.when),
     "compound visual rule saved",
   );
-  const compound = await slotRule();
+  const compound = await testRule();
   assert.deepEqual(compound.when[1], { name: "t2", clock: "minute" });
   assert.deepEqual(compound.editor.conditions[1], {
     clock: "minute",
@@ -494,7 +499,10 @@ try {
     "reported light transitions visible separately from rule traces",
   );
   await until(
-    async () => (await slotRule())?.diagnostic === "completed",
+    async () =>
+      (await mcp.read("fabric://automation/runs")).finished.some(
+        (r) => r.rule_id === compound.rule_id && r.outcome === "completed",
+      ),
     "last command acknowledged",
   );
   await cmd("/window", { handle: first });
@@ -526,10 +534,10 @@ try {
   if(getComputedStyle(button('Tue',c)).backgroundColor===getComputedStyle(button('Mon',c)).backgroundColor)throw Error('selected weekday not visibly distinguished');f.requestSubmit();`,
   );
   await until(
-    async () => (await slotRule())?.editor?.conditions?.[1]?.at === 1080,
+    async () => (await testRule())?.editor?.conditions?.[1]?.at === 1080,
     "At rule saved",
   );
-  assert.deepEqual((await slotRule()).editor.conditions[1], {
+  assert.deepEqual((await testRule()).editor.conditions[1], {
     clock: "minute",
     at: 1080,
     weekdays: [2, 3],
@@ -539,10 +547,10 @@ try {
   );
   await until(
     async () =>
-      (await slotRule())?.source === "return event.current.now.minute",
+      (await testRule())?.source === "return event.current.now.minute",
     "raw clock rule saved",
   );
-  assert.deepEqual((await slotRule()).when, [{ name: "now", clock: "minute" }]);
+  assert.deepEqual((await testRule()).when, [{ name: "now", clock: "minute" }]);
   await navigate("automation");
   await js("document.querySelector('.rule-list a').click()");
   await until(
@@ -578,7 +586,14 @@ try {
 } finally {
   await driver(root, undefined, "DELETE");
   if (installed) {
-    await mcp.call("rule.remove", { slot: 2 });
+    {
+      const r = await testRule();
+      if (r)
+        await mcp.call("rule.remove", {
+          rule_id: r.rule_id,
+          revision: r.revision,
+        });
+    }
     await writeFile(
       pipe,
       '{"Name":"SetBooleanState","EndpointId":2,"NewState":false}\n',

@@ -25,21 +25,25 @@ typedef struct {
     size_t argument_count;
     fabric_automation_enqueue_fn try_enqueue;
     void *context;
-} fabric_automation_hook_t;
+} fabric_local_action_t;
+// Create the default IDF event loop before init. Start application SNTP afterwards so the engine observes first sync.
 // The registration table, metadata and contexts remain valid for the lifetime of the service.
-esp_err_t fabric_automation_init(fabric_manager_handle_t manager, const fabric_automation_hook_t *hooks, size_t count,
+esp_err_t fabric_automation_init(fabric_manager_handle_t manager, const fabric_local_action_t *actions, size_t count,
                                  fabric_automation_t *out);
 #define FABRIC_AUTOMATION_SLOTS 32
-// Stable rule slots 1..32. Save validates before replacing; NULL removes a slot.
-esp_err_t fabric_automation_save(fabric_automation_t service, unsigned slot, const char *definition, char *diagnostic,
-                                 size_t size);
+// Create with {0,0}; replace or remove (NULL definition) with the last observed version.
+// A successful write returns the committed ID and revision. Conflicts change nothing.
+typedef struct {
+    uint32_t id, revision;
+} fabric_rule_version_t;
+esp_err_t fabric_automation_write(fabric_automation_t service, fabric_rule_version_t expected, const char *definition,
+                                  fabric_rule_version_t *committed, char *diagnostic, size_t size);
 esp_err_t fabric_automation_list(fabric_automation_t service, char **owned_json);
 /** Immutable local action catalog (name, description and arguments); caller frees the JSON with free(). */
 esp_err_t fabric_automation_list_actions(fabric_automation_t service, char **owned_json);
 /** Zero returns the trace index; a run ID returns one retained, finished trace. Caller frees JSON. */
 esp_err_t fabric_automation_runs(fabric_automation_t service, uint32_t id, char **owned_json);
-// Start local clock ticks after SNTP sync; the application supplies the timezone and server.
-esp_err_t fabric_automation_start_clock(fabric_automation_t service, const char *timezone, const char *server);
+// Read the cached weather resource (no network I/O). Caller frees the JSON.
 esp_err_t fabric_automation_weather_json(fabric_automation_t service, char **owned_json);
 // NULL name clears the location.
 esp_err_t fabric_automation_set_location(fabric_automation_t service, const char *name, double latitude,

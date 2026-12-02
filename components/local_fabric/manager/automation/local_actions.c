@@ -1,7 +1,7 @@
-#include "hooks.h"
-#include "private/json.h"
+#include "local_actions.h"
 #include <math.h>
 #include <string.h>
+#include "private/json.h"
 
 static const char *type_name(fabric_automation_arg_type_t type)
 {
@@ -18,21 +18,20 @@ static const char *type_name(fabric_automation_arg_type_t type)
         return NULL;
     }
 }
-const fabric_automation_hook_t *automation_hook_find(const fabric_automation_hook_t *hooks, size_t count,
-                                                     const char *name)
+const fabric_local_action_t *local_action_find(const fabric_local_action_t *actions, size_t count, const char *name)
 {
     for (size_t i = 0; i < count; i++)
-        if (!strcmp(name, hooks[i].name))
-            return &hooks[i];
+        if (!strcmp(name, actions[i].name))
+            return &actions[i];
     return NULL;
 }
-bool automation_hooks_valid(const fabric_automation_hook_t *hooks, size_t count)
+bool local_actions_valid(const fabric_local_action_t *actions, size_t count)
 {
-    if (count && !hooks)
+    if (count && !actions)
         return false;
     for (size_t i = 0; i < count; i++) {
-        const fabric_automation_hook_t *a = &hooks[i];
-        if (!a->name || !*a->name || strlen(a->name) >= 48 || automation_hook_find(hooks, i, a->name) ||
+        const fabric_local_action_t *a = &actions[i];
+        if (!a->name || !*a->name || strlen(a->name) >= 48 || local_action_find(actions, i, a->name) ||
             !a->description || !*a->description || !a->try_enqueue || a->argument_count > 16 ||
             (a->argument_count && !a->arguments))
             return false;
@@ -47,7 +46,7 @@ bool automation_hooks_valid(const fabric_automation_hook_t *hooks, size_t count)
     }
     return true;
 }
-bool automation_hook_args_valid(const fabric_automation_hook_t *a, const cJSON *args)
+bool local_action_args_valid(const fabric_local_action_t *a, const cJSON *args)
 {
     if (!a || !cJSON_IsObject(args) || (size_t)cJSON_GetArraySize(args) != a->argument_count)
         return false;
@@ -75,7 +74,7 @@ bool automation_hook_args_valid(const fabric_automation_hook_t *a, const cJSON *
     }
     return true;
 }
-esp_err_t automation_hooks_json(const fabric_automation_hook_t *hooks, size_t count, char **out)
+esp_err_t local_actions_json(const fabric_local_action_t *actions, size_t count, char **out)
 {
     if (!out)
         return ESP_ERR_INVALID_ARG;
@@ -84,7 +83,7 @@ esp_err_t automation_hooks_json(const fabric_automation_hook_t *hooks, size_t co
     if (!list)
         return ESP_ERR_NO_MEM;
     for (size_t i = 0; i < count; i++) {
-        const fabric_automation_hook_t *a = &hooks[i];
+        const fabric_local_action_t *a = &actions[i];
         cJSON *row = fabric_json_append_object(list);
         if (!row || !cJSON_AddStringToObject(row, "name", a->name) ||
             !cJSON_AddStringToObject(row, "description", a->description))

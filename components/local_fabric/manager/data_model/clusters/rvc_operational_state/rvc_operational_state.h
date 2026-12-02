@@ -5,7 +5,7 @@
  */
 #pragma once
 
-#include "private/manager.h"
+#include "manager/data_model/cluster.h"
 
 namespace data_model::clusters::rvc_operational_state {
 extern const cluster_adapter adapter;

@@ -1,14 +1,14 @@
 # Device model
 
-Manager commits a whole successful CHIP report before waking subscribers. The initial Descriptor report resolves logical devices and endpoint groups. Incremental reports update adapter scalars and immutable metadata in one locked commit. The model keeps native precision but notifies consumers about differences in the public cluster (properties, schemas or actions). Only changed public property values go to Device activity. Each priming snapshot starts fresh: missing values are not carried forward from an earlier subscription. If temporary JSON allocation fails, the raw report still commits and state readers are notified; that activity sample can be missed. Subscribers independently acquire their current views. A gap establishes a new baseline; there is no event replay.
+Manager commits a whole successful CHIP report before waking subscribers. The initial Descriptor report resolves logical devices and endpoint groups. Incremental reports update adapter scalars and immutable metadata in one locked commit. The model keeps native precision but notifies consumers about differences in the public cluster (properties, schemas or actions). Only changed public property values go to Device activity. Each initial report starts fresh: missing values are not carried forward from an earlier subscription. Comparing property values does not build JSON objects. Subscribers independently acquire their current views. A gap establishes a new baseline; there is no event replay.
 
 Device identifiers are durable; live properties are not. Reconnects write NVS only if the persisted identities or next device ID change. A failed write does not publish the replacement or consume device IDs. Removal operates on the underlying node, including sibling logical devices; other nodes retain their subscriptions. See [SCHEMA.md](SCHEMA.md) for capability and action contracts.
 
 ### Report cost on ESP32-S31
 
-Two cluster entries fit in the report itself. Larger transactions grow on demand up to the configured endpoint and cluster limits. Old and new public values use the same adapter as a client read; only static schema keys, type names and units are borrowed. Device-provided text is still owned.
+Ordinary property reports do not allocate endpoint descriptors. Two cluster entries fit in the report itself. Larger transactions grow on demand up to the configured endpoint and cluster limits. Old and new public values use the same adapter as a client read; only static schema keys, type names and units are borrowed. Device-provided text is still owned.
 
-Board medians over 24 contact toggles of the commissioned multi-endpoint fixture, each verified by an MCP read. Report begin includes allocation and initialization. JSON counts and allocator time cover the reporting task during commit, not HTTP, radio, or whole-system heap traffic. Profiling hooks were removed from the shipping build.
+Historical board medians, before descriptor allocation became conditional and adapters exposed typed properties, over 24 contact toggles of the commissioned multi-endpoint fixture, each verified by an MCP read. Report begin includes allocation and initialization. JSON counts and allocator time cover the reporting task during commit, not HTTP, radio, or whole-system heap traffic. Profiling hooks were removed from the shipping build.
 
 | Contact report | Original | Compact report | Compact report + JSON changes |
 |---|---:|---:|---:|
@@ -18,7 +18,12 @@ Board medians over 24 contact toggles of the commissioned multi-endpoint fixture
 | Time in JSON allocator (µs) | 106 | 97 | 25 |
 | Commit (µs) | 605 | 559 | 414 |
 
-The emulator contract benchmark measures the whole report, including decoding and cleanup, for temperature and thermostat. Its numbers are not board timings.
+The ESP32-S31 emulator contract benchmark alternates two readings over 32 reports per cluster. Time includes allocation, decoding, commit and cleanup; memory is the largest temporary PSRAM drop in a single report, not total board RAM.
+
+| Report | Mean time, before → after | Peak temporary PSRAM, before → after |
+|---|---:|---:|
+| Temperature measurement | 93 → 24 µs | 4,080 → 276 B |
+| Thermostat | 285 → 37 µs | 5,812 → 276 B |
 
 ### MCP and automation flows (ESP32-S31, 13 devices)
 

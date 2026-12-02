@@ -11,14 +11,14 @@ const c = createClient(token, url),
   pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const prefix = "slots32-e2e-";
 async function clean() {
-  for (const [i, r] of (await rules()).entries())
-    if (r?.title === prefix + (i + 1))
-      await c.call("rule.remove", { slot: i + 1 });
+  for (const { rule_id, revision, title } of await rules())
+    if (title.startsWith(prefix))
+      await c.call("rule.remove", { rule_id, revision });
 }
 async function main() {
   if (phase === "clean") return clean();
   const initial = await rules();
-  assert.equal(initial.length, 32);
+  assert.equal(initial.length, phase === "fill" ? 0 : 32);
   if (phase === "fill")
     assert(
       initial.every((r) => r === null),
@@ -55,8 +55,15 @@ async function main() {
   }
   if (phase === "fill") {
     for (let slot = 1; slot <= 32; slot++)
-      await c.call("rule.save", { slot, definition: definition(slot) });
-    await c.call("rule.save", { slot: 17, definition: definition(17, true) });
+      await c.call("rule.create", { definition: definition(slot) });
+    const { rule_id, revision } = (await rules()).find(
+      (r) => r.title === prefix + 17,
+    );
+    await c.call("rule.update", {
+      rule_id,
+      revision,
+      definition: definition(17, true),
+    });
   } else {
     for (let slot = 1; slot <= 32; slot++)
       assert.equal(
@@ -77,12 +84,15 @@ async function main() {
     }) + "\n",
   );
   for (let i = 0; ; i++) {
-    const list = await rules();
+    const { finished } = await c.read("fabric://automation/runs");
     if (
-      list.every(
-        (r, j) =>
-          r.diagnostic ===
-          `${j === 16 ? "replacement" : j + 1}:${before ? "off" : "on"}`,
+      Array.from({ length: 32 }, (_, j) => j + 1).every((j) =>
+        finished.some(
+          (r) =>
+            r.title === prefix + j &&
+            r.reason ===
+              `${j === 17 ? "replacement" : j}:${before ? "off" : "on"}`,
+        ),
       )
     )
       break;
