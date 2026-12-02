@@ -182,10 +182,10 @@ static int get_property(lua_State *L)
 {
     invocation_t *call = context(L);
     fabric_property_path_t path = lua_selector(L);
-    esp_err_t err = fabric_manager_property(call->service->manager, &path, &call->scratch);
-    if (err != ESP_OK && err != ESP_ERR_NOT_FOUND)
+    const fabric_property_path_t *selector = &path;
+    if (manager_read_values(call->service->manager, &selector, 1, &call->scratch, NULL) != ESP_OK)
         return luaL_error(L, "property read failed");
-    push(L, field(call->scratch, "value"));
+    push(L, call->scratch);
     cJSON_Delete(call->scratch);
     call->scratch = NULL;
     return 1;
@@ -820,12 +820,14 @@ static esp_err_t prepare(fabric_automation_t a, const char *body, bool validate,
         snprintf(msg, size, "%s", call.diagnostic);
         goto failed;
     }
-    r->body = fabric_malloc(strlen(source) + 1);
-    if (r->body)
+    // Enabling a rule prepares a new definition. Disabled rules only need their source in NVS.
+    if (r->enabled) {
+        r->body = fabric_malloc(strlen(source) + 1);
+        if (!r->body) {
+            err = ESP_ERR_NO_MEM;
+            goto failed;
+        }
         strcpy(r->body, source);
-    if (!r->body) {
-        err = ESP_ERR_NO_MEM;
-        goto failed;
     }
     *out = r;
     cJSON_Delete(def);

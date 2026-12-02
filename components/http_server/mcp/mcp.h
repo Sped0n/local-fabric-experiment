@@ -14,6 +14,8 @@ void mcp_catalog_init(fabric_manager_handle_t manager, fabric_automation_t autom
 esp_err_t mcp_subscriptions_start(fabric_manager_handle_t manager, fabric_automation_t automation);
 esp_err_t mcp_subscriptions_listen(httpd_req_t *req, const char *id, const cJSON *params);
 esp_err_t mcp_result(httpd_req_t *req, const char *id, const char *result);
-esp_err_t mcp_result_parts(httpd_req_t *req, const char *id, const char *const parts[], size_t count);
+char *mcp_text_reply(const char *id, const char *const prefix[], size_t count, const char *text);
+// Consumes the reply buffer; NULL sends a capacity error.
+esp_err_t mcp_send_reply(httpd_req_t *req, char *body);
 esp_err_t mcp_error(httpd_req_t *req, const char *id, int code, const char *message);
 esp_err_t mcp_unavailable(httpd_req_t *req);

@@ -1,4 +1,5 @@
 #include "mcp.h"
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -9,24 +10,43 @@ esp_err_t mcp_unavailable(httpd_req_t *req)
     httpd_resp_set_status(req, "503 Service Unavailable");
     return httpd_resp_sendstr(req, "MCP capacity exhausted");
 }
-static esp_err_t reply(httpd_req_t *r, const char *id, const char *key, const char *const parts[], size_t count)
+// Reserve space for escapes without allocating a quoted copy. cJSON writes the actual string.
+static size_t quoted_capacity(const char *text)
+{
+    size_t n = 2;
+    for (const unsigned char *p = (const unsigned char *)text; *p; ++p) {
+        if (n > INT_MAX - 6)
+            return SIZE_MAX;
+        if (*p < 32)
+            n += 6; // At most \u00XX.
+        else
+            n += (*p == '"' || *p == '\\') ? 2 : 1;
+    }
+    return n;
+}
+static char *build_reply(const char *id, const char *key, const char *const parts[], size_t count, const char *text)
 {
     const char *prefix = "{\"jsonrpc\":\"2.0\",\"id\":%s,\"%s\":";
     int head = snprintf(NULL, 0, prefix, id, key);
-    if (head < 0)
-        return mcp_unavailable(r);
-    size_t size = (size_t)head + 2; // Closing brace and terminator.
+    const char *suffix = text ? "}]}}" : "}"; // A text result ends with its content item, array, and two objects.
+    if (head < 0 || (size_t)head > INT_MAX - strlen(suffix) - 1)
+        return NULL;
+    size_t size = (size_t)head + strlen(suffix) + 1;
     for (size_t i = 0; i < count; ++i) {
         if (!parts[i])
-            return mcp_unavailable(r);
+            return NULL;
         size_t len = strlen(parts[i]);
-        if (len > SIZE_MAX - size)
-            return mcp_unavailable(r);
+        if (len > INT_MAX - size)
+            return NULL;
         size += len;
     }
-    char *body = malloc(size);
+    size_t quoted = text ? quoted_capacity(text) : 0;
+    if (quoted > INT_MAX - size)
+        return NULL;
+    size += quoted;
+    char *body = cJSON_malloc(size);
     if (!body)
-        return mcp_unavailable(r);
+        return NULL;
     snprintf(body, head + 1, prefix, id, key);
     char *tail = body + head;
     for (size_t i = 0; i < count; ++i) {
@@ -34,20 +54,34 @@ static esp_err_t reply(httpd_req_t *r, const char *id, const char *key, const ch
         memcpy(tail, parts[i], len);
         tail += len;
     }
-    memcpy(tail, "}", 2);
+    if (text) {
+        cJSON ref = {.type = cJSON_String, .valuestring = (char *)text};
+        if (!cJSON_PrintPreallocated(&ref, tail, size - (tail - body), false)) {
+            cJSON_free(body);
+            return NULL;
+        }
+        tail += strlen(tail);
+    }
+    strcpy(tail, suffix);
+    return body;
+}
+esp_err_t mcp_send_reply(httpd_req_t *r, char *body)
+{
+    if (!body)
+        return mcp_unavailable(r);
     httpd_resp_set_type(r, "application/json");
     httpd_resp_set_hdr(r, "Cache-Control", "no-store");
-    esp_err_t err = httpd_resp_send(r, body, size - 1);
-    free(body);
+    esp_err_t err = httpd_resp_sendstr(r, body);
+    cJSON_free(body);
     return err;
 }
 esp_err_t mcp_result(httpd_req_t *r, const char *id, const char *result)
 {
-    return reply(r, id, "result", &result, 1);
+    return mcp_send_reply(r, build_reply(id, "result", &result, 1, NULL));
 }
-esp_err_t mcp_result_parts(httpd_req_t *r, const char *id, const char *const parts[], size_t count)
+char *mcp_text_reply(const char *id, const char *const prefix[], size_t count, const char *text)
 {
-    return reply(r, id, "result", parts, count);
+    return text ? build_reply(id, "result", prefix, count, text) : NULL;
 }
 esp_err_t mcp_error(httpd_req_t *r, const char *id, int code, const char *message)
 {
@@ -55,7 +89,7 @@ esp_err_t mcp_error(httpd_req_t *r, const char *id, int code, const char *messag
     snprintf(error, sizeof(error), "{\"code\":%d,\"message\":\"%s\"}", code, message);
     httpd_resp_set_status(r, code == -32601 ? "404 Not Found" : "400 Bad Request");
     const char *part = error;
-    return reply(r, id, "error", &part, 1);
+    return mcp_send_reply(r, build_reply(id, "error", &part, 1, NULL));
 }
 enum header_mode { HEADER_REQUIRED, HEADER_OPTIONAL, HEADER_ENCODED };
 static bool matches(httpd_req_t *r, const char *header, const char *expected, enum header_mode mode)
@@ -91,8 +125,8 @@ static esp_err_t dispatch(httpd_req_t *r, const cJSON *obj, const char *id)
     const char *method = string(obj, "method"), *version = string(meta, MCP_META "protocolVersion");
     if (!method || !string(obj, "jsonrpc") || strcmp(string(obj, "jsonrpc"), "2.0"))
         return mcp_error(r, "null", -32600, "Invalid request");
-    const bool cancel_notice = !id && !strcmp(method, "notifications/cancelled") &&
-        !cJSON_GetObjectItemCaseSensitive(obj, "id");
+    const bool cancel_notice =
+        !id && !strcmp(method, "notifications/cancelled") && !cJSON_GetObjectItemCaseSensitive(obj, "id");
     if (!id && !cancel_notice)
         return mcp_error(r, "null", -32600, "Invalid request");
     if (cancel_notice)
@@ -113,7 +147,7 @@ static esp_err_t dispatch(httpd_req_t *r, const cJSON *obj, const char *id)
         cJSON_free(requested);
         httpd_resp_set_status(r, "400 Bad Request");
         const char *part = error;
-        esp_err_t err = reply(r, id, "error", &part, 1);
+        esp_err_t err = mcp_send_reply(r, build_reply(id, "error", &part, 1, NULL));
         free(error);
         return err;
     }
@@ -199,10 +233,18 @@ static esp_err_t route(httpd_req_t *r)
     if (!obj)
         return mcp_error(r, "null", -32700, "Invalid JSON");
     const cJSON *item = cJSON_GetObjectItemCaseSensitive(obj, "id");
+    char short_id[64];
+    char *owned_id = NULL;
+    const char *id = NULL;
     bool valid = valid_id(item);
-    char *id = valid ? cJSON_PrintUnformatted(item) : NULL;
+    if (valid) {
+        if (cJSON_PrintPreallocated((cJSON *)item, short_id, sizeof(short_id), false))
+            id = short_id;
+        else
+            id = owned_id = cJSON_PrintUnformatted(item);
+    }
     esp_err_t err = valid && !id ? mcp_unavailable(r) : dispatch(r, obj, id);
-    cJSON_free(id);
+    cJSON_free(owned_id);
     cJSON_Delete(obj);
     return err;
 }

@@ -233,74 +233,69 @@ esp_err_t encode_property(const property_copy &copy, const char *key, cJSON **ou
     cJSON_Delete(props.child);
     return err;
 }
+// Caller holds state_mutex. Encode after releasing it; shared metadata is pinned by the copy.
+void copy_property(fabric_manager_handle_t m, const fabric_property_path_t &path, property_copy &copy,
+                   uint32_t *baseline_id)
+{
+    const auto *device = find_device(m->set, path.device);
+    if (baseline_id)
+        *baseline_id = device ? device->baseline_id : 0;
+    if (!device)
+        return;
+    uint64_t node;
+    copy.online = device->online;
+    copy.adapter = find_cluster_state(m->set, path.device, path.endpoint, path.cluster, &node, &copy.state);
+}
 } // namespace
-static esp_err_t read_properties(fabric_manager_handle_t m, const fabric_property_path_t *const *paths, size_t count,
-                                 cJSON **out, uint32_t *baseline_ids, property_copy *copies)
+esp_err_t manager_read_values(fabric_manager_handle_t m, const fabric_property_path_t *const *paths, size_t count,
+                              cJSON **out, uint32_t *baseline_ids)
 {
     if (!m || !paths || !out || !count || count > MANAGER_PROPERTY_BATCH_MAX)
         return ESP_ERR_INVALID_ARG;
-    for (size_t i = 0; i < count; i++)
-        if (!paths[i])
-            return ESP_ERR_INVALID_ARG;
+    property_copy copies[MANAGER_PROPERTY_BATCH_MAX]{};
     {
         fabric::lock_guard lock(m->state_mutex);
-        for (size_t i = 0; i < count; i++) {
+        for (size_t i = 0; i < count; ++i) {
+            if (!paths[i])
+                return ESP_ERR_INVALID_ARG;
             out[i] = nullptr;
-            auto *p = paths[i];
-            auto *d = find_device(m->set, p->device);
-            if (baseline_ids)
-                baseline_ids[i] = d ? d->baseline_id : 0;
-            if (!d)
-                continue;
-            uint64_t node;
-            copies[i].online = d->online;
-            copies[i].adapter = find_cluster_state(m->set, p->device, p->endpoint, p->cluster, &node, &copies[i].state);
+            copy_property(m, *paths[i], copies[i], baseline_ids ? &baseline_ids[i] : nullptr);
         }
     }
-    for (size_t i = 0; i < count; i++) {
-        if (!copies[i].adapter)
+    for (size_t i = 0; i < count; ++i) {
+        const auto &copy = copies[i];
+        if (!copy.online || !copy.adapter)
             continue;
-        esp_err_t err = ESP_OK;
-        if (!baseline_ids)
-            err = encode_property(copies[i], paths[i]->property, &out[i]);
-        else {
-            if (!copies[i].online)
+        for (unsigned j = 0; j < copy.adapter->property_count; ++j) {
+            const auto v = copy.adapter->property(copy.state, j);
+            if (!v.name || strcmp(v.name, paths[i]->property) || v.type == data_model::property_type::unknown)
                 continue;
-            for (unsigned j = 0; j < copies[i].adapter->property_count; j++) {
-                auto v = copies[i].adapter->property(copies[i].state, j);
-                if (!v.name || strcmp(v.name, paths[i]->property) || v.type == data_model::property_type::unknown)
-                    continue;
-                out[i] = v.type == data_model::property_type::text ? cJSON_CreateString(v.text)
-                    : v.type == data_model::property_type::boolean ? cJSON_CreateBool(v.number != 0)
-                                                                   : cJSON_CreateNumber(v.number);
-                if (!out[i])
-                    err = ESP_ERR_NO_MEM;
-                break;
+            out[i] = v.type == data_model::property_type::text ? cJSON_CreateString(v.text)
+                : v.type == data_model::property_type::boolean ? cJSON_CreateBool(v.number != 0)
+                                                               : cJSON_CreateNumber(v.number);
+            if (!out[i]) {
+                for (size_t k = 0; k < i; ++k) {
+                    cJSON_Delete(out[k]);
+                    out[k] = nullptr;
+                }
+                return ESP_ERR_NO_MEM;
             }
-        }
-        if (err != ESP_OK && err != ESP_ERR_NOT_FOUND) {
-            for (size_t j = 0; j < count; j++) {
-                cJSON_Delete(out[j]);
-                out[j] = nullptr;
-            }
-            return err;
+            break;
         }
     }
     return ESP_OK;
 }
-esp_err_t manager_read_values(fabric_manager_handle_t m, const fabric_property_path_t *const *paths, size_t count,
-                              cJSON **out, uint32_t *baseline_ids)
-{
-    property_copy copies[MANAGER_PROPERTY_BATCH_MAX]{};
-    return read_properties(m, paths, count, out, baseline_ids, copies);
-}
 esp_err_t fabric_manager_property(fabric_manager_handle_t m, const fabric_property_path_t *p, cJSON **out)
 {
-    if (!p)
+    if (!m || !p || !out)
         return ESP_ERR_INVALID_ARG;
+    *out = nullptr;
     property_copy copy{};
-    esp_err_t err = read_properties(m, &p, 1, out, nullptr, &copy);
-    return err == ESP_OK && !*out ? ESP_ERR_NOT_FOUND : err;
+    {
+        fabric::lock_guard lock(m->state_mutex);
+        copy_property(m, *p, copy, nullptr);
+    }
+    return copy.adapter ? encode_property(copy, p->property, out) : ESP_ERR_NOT_FOUND;
 }
 static esp_err_t full_state_json(fabric_manager_handle_t manager, bool detailed, char **out)
 {

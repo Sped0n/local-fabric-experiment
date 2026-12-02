@@ -170,23 +170,14 @@ static esp_err_t list_items(httpd_req_t *r, const char *id, bool list_tools)
     cJSON_free(out);
     return err;
 }
-// JSON resources travel as MCP text. Allow room for escaped quotes without a second, exact-size copy.
-static char *quote_text(const char *s)
-{
-    size_t len = strlen(s);
-    if (len > INT_MAX / 2)
-        return NULL;
-    cJSON ref = {.type = cJSON_String, .valuestring = (char *)s};
-    return cJSON_PrintBuffered(&ref, (int)(len + len / 4 + 8), false);
-}
 static esp_err_t read_resource(httpd_req_t *r, const char *id, const char *uri)
 {
     int index = mcp_resource_index(uri);
     char *json = NULL;
 #if CONFIG_FABRIC_AUTOMATION
-    const char prefix[] = "fabric://automation/runs/";
-    if (automation && uri && !strncmp(uri, prefix, sizeof(prefix) - 1)) {
-        const char *cursor = uri + sizeof(prefix) - 1;
+    const char run_prefix[] = "fabric://automation/runs/";
+    if (automation && uri && !strncmp(uri, run_prefix, sizeof(run_prefix) - 1)) {
+        const char *cursor = uri + sizeof(run_prefix) - 1;
         uint32_t run = 0;
         if (!uri_id(&cursor, UINT32_MAX, &run) || *cursor || !run)
             return mcp_error(r, id, -32002, "Unknown run");
@@ -228,13 +219,11 @@ static esp_err_t read_resource(httpd_req_t *r, const char *id, const char *uri)
 #endif
     if (!json)
         return mcp_unavailable(r);
-    char *quoted = quote_text(json);
+    const char *prefix[] = {"{\"resultType\":\"complete\"," MCP_CACHE ",\"contents\":[{\"uri\":\"", uri,
+                            "\",\"mimeType\":\"application/json\",\"text\":"};
+    char *reply = mcp_text_reply(id, prefix, sizeof(prefix) / sizeof(prefix[0]), json);
     free(json);
-    const char *parts[] = {"{\"resultType\":\"complete\"," MCP_CACHE ",\"contents\":[{\"uri\":\"", uri,
-                           "\",\"mimeType\":\"application/json\",\"text\":", quoted, "}]}"};
-    esp_err_t err = mcp_result_parts(r, id, parts, sizeof(parts) / sizeof(parts[0]));
-    cJSON_free(quoted);
-    return err;
+    return mcp_send_reply(r, reply);
 }
 static bool valid_args(const tool_t *tool, const cJSON *args)
 {
@@ -324,13 +313,11 @@ static esp_err_t call_tool(httpd_req_t *r, const char *id, const char *name, con
                                         : esp_err_to_name(err);
     if (err == ESP_OK && diagnostic[0])
         message = diagnostic;
-    char *quoted = quote_text(message);
+    const char *prefix[] = {"{\"resultType\":\"complete\",\"isError\":", err == ESP_OK ? "false" : "true",
+                            ",\"content\":[{\"type\":\"text\",\"text\":"};
+    char *reply = mcp_text_reply(id, prefix, sizeof(prefix) / sizeof(prefix[0]), message);
     free(json);
-    const char *parts[] = {"{\"resultType\":\"complete\",\"isError\":", err == ESP_OK ? "false" : "true",
-                           ",\"content\":[{\"type\":\"text\",\"text\":", quoted, "}]}"};
-    err = mcp_result_parts(r, id, parts, sizeof(parts) / sizeof(parts[0]));
-    cJSON_free(quoted);
-    return err;
+    return mcp_send_reply(r, reply);
 }
 esp_err_t mcp_catalog_request(httpd_req_t *r, const char *id, const char *method, const cJSON *params)
 {

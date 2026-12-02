@@ -48,16 +48,20 @@ json_owner numeric_argument(const char *type, double minimum, double maximum, co
     return value;
 }
 
-cJSON *encode(const cluster_adapter &adapter, const cluster_state &state)
+void write_cluster(fabric_json_output_t *out, const cluster &cl)
 {
-    cJSON *object = cJSON_CreateObject();
-    cJSON *properties = object ? cJSON_AddObjectToObject(object, "properties") : nullptr;
-    cJSON *actions = object ? cJSON_AddObjectToObject(object, "actions") : nullptr;
-    if (!properties || !actions || adapter.encode_json(&state, properties, actions) != ESP_OK) {
-        cJSON_Delete(object);
-        return nullptr;
+    cJSON properties{.type = cJSON_Object}, actions{.type = cJSON_Object};
+    if (cl.adapter->encode_json(&cl.state, &properties, &actions) == ESP_OK) {
+        fabric_json_raw(out, "{\"properties\":");
+        fabric_json_value(out, &properties);
+        fabric_json_raw(out, ",\"actions\":");
+        fabric_json_value(out, &actions);
+        fabric_json_raw(out, "}");
+    } else {
+        fabric_json_value(out, nullptr); // Discard the partial response.
     }
-    return object;
+    cJSON_Delete(properties.child);
+    cJSON_Delete(actions.child);
 }
 
 void id_key(fabric_json_output_t *out, uint32_t id)
@@ -83,8 +87,7 @@ void write_endpoints(fabric_json_output_t *out, const device_set &set, const dev
                 fabric_json_raw(out, ",");
             fabric_json_string(out, cl.adapter->key);
             fabric_json_raw(out, ":");
-            json_owner value(encode(*cl.adapter, cl.state));
-            fabric_json_value(out, value.get());
+            write_cluster(out, cl);
         }
         fabric_json_raw(out, "}}");
     }
