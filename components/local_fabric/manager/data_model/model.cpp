@@ -94,7 +94,8 @@ const data_model::reported_cluster *find_report(const data_model::report &report
 esp_err_t allocate(data_model::device_set &set, size_t device_count, size_t endpoint_count, size_t cluster_count)
 {
     set = {};
-    set.devices = static_cast<data_model::device *>(fabric_calloc(device_count, sizeof(data_model::device)));
+    set.devices = fabric_new_array<data_model::device>(device_count);
+    set.device_count = device_count;
     set.endpoints = static_cast<data_model::endpoint *>(fabric_calloc(endpoint_count, sizeof(data_model::endpoint)));
     set.clusters = fabric_new_array<data_model::cluster>(cluster_count);
     set.cluster_count = cluster_count;
@@ -102,7 +103,6 @@ esp_err_t allocate(data_model::device_set &set, size_t device_count, size_t endp
         data_model::model::free(&set);
         return ESP_ERR_NO_MEM;
     }
-    set.device_count = device_count;
     set.endpoint_count = endpoint_count;
     return ESP_OK;
 }
@@ -111,18 +111,20 @@ void copy(const data_model::device_set &source, size_t source_device_index, data
           size_t target_device_index, size_t *endpoint_cursor, size_t *cluster_cursor)
 {
     const auto &source_device = source.devices[source_device_index];
+    const size_t first_endpoint = source_device.first_endpoint;
     auto &target_device = target.devices[target_device_index];
     target_device = source_device;
     target_device.first_endpoint = *endpoint_cursor;
     for (size_t endpoint_offset = 0; endpoint_offset < source_device.endpoint_count; ++endpoint_offset) {
-        const auto &source_endpoint = source.endpoints[source_device.first_endpoint + endpoint_offset];
+        const auto &source_endpoint = source.endpoints[first_endpoint + endpoint_offset];
+        const size_t first_cluster = source_endpoint.first_cluster;
         auto &target_endpoint = target.endpoints[(*endpoint_cursor)++];
         target_endpoint = source_endpoint;
         target_endpoint.device_index = target_device_index;
         target_endpoint.first_cluster = *cluster_cursor;
         for (size_t cluster_offset = 0; cluster_offset < source_endpoint.cluster_count; ++cluster_offset) {
             auto &target_cluster = target.clusters[(*cluster_cursor)++];
-            target_cluster = source.clusters[source_endpoint.first_cluster + cluster_offset];
+            target_cluster = source.clusters[first_cluster + cluster_offset];
             target_cluster.endpoint_index = *endpoint_cursor - 1;
         }
     }
@@ -384,42 +386,33 @@ data_model::changes data_model::model::apply(fabric_manager_handle_t manager, co
     return changed;
 }
 
-esp_err_t data_model::model::retain_nodes(fabric_manager_handle_t manager, const uint64_t *node_ids, size_t node_count,
-                                          data_model::device_set *out_set)
+bool data_model::model::retain_nodes(device_set &set, const core_node *nodes, size_t node_count)
 {
-    ESP_RETURN_ON_FALSE(manager && (node_ids || node_count == 0) && out_set, ESP_ERR_INVALID_ARG, kTag,
-                        "invalid node filter");
-    size_t device_count = 0;
-    size_t endpoint_count = 0;
-    size_t cluster_count = 0;
-    for (size_t device_index = 0; device_index < manager->set.device_count; ++device_index) {
-        const auto &device = manager->set.devices[device_index];
-        bool retained = false;
-        for (size_t node_index = 0; node_index < node_count; ++node_index) {
-            retained |= node_ids[node_index] == device.node_id;
-        }
-        if (!retained)
+    size_t devices = 0, endpoints = 0, clusters = 0;
+    for (size_t i = 0; i < set.device_count; ++i) {
+        const auto &device = set.devices[i];
+        size_t n = 0;
+        while (n < node_count && nodes[n].node_id != device.node_id) ++n;
+        if (n == node_count)
             continue;
-        ++device_count;
-        count(manager->set, device, &endpoint_count, &cluster_count);
+        if (devices == i)
+            count(set, device, &endpoints, &clusters);
+        else
+            copy(set, i, set, devices, &endpoints, &clusters);
+        ++devices;
     }
-    data_model::device_set filtered = {};
-    ESP_RETURN_ON_ERROR(allocate(filtered, device_count, endpoint_count, cluster_count), kTag, "allocate node filter");
-    size_t device_cursor = 0;
-    size_t endpoint_cursor = 0;
-    size_t cluster_cursor = 0;
-    for (size_t source_index = 0; source_index < manager->set.device_count; ++source_index) {
-        const auto &device = manager->set.devices[source_index];
-        bool retained = false;
-        for (size_t node_index = 0; node_index < node_count; ++node_index) {
-            retained |= node_ids[node_index] == device.node_id;
-        }
-        if (retained) {
-            copy(manager->set, source_index, filtered, device_cursor++, &endpoint_cursor, &cluster_cursor);
-        }
+    if (devices == set.device_count)
+        return false;
+    if (!devices) {
+        free(&set);
+    } else {
+        // Only the live prefix will be destroyed by model::free(). Release discarded metadata now.
+        for (size_t i = clusters; i < set.cluster_count; ++i) set.clusters[i].~cluster();
+        set.cluster_count = clusters;
+        set.endpoint_count = endpoints;
+        set.device_count = devices;
     }
-    *out_set = filtered;
-    return ESP_OK;
+    return true;
 }
 
 void data_model::model::free(data_model::device_set *set)
@@ -428,6 +421,6 @@ void data_model::model::free(data_model::device_set *set)
         return;
     fabric_delete_array(set->clusters, set->cluster_count);
     ::free(set->endpoints);
-    ::free(set->devices);
+    fabric_delete_array(set->devices, set->device_count);
     *set = {};
 }

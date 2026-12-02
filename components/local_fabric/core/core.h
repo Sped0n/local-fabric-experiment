@@ -42,8 +42,8 @@ struct core_attribute_report {
 
 /** Single model listener used by the optional semantic device manager. */
 struct core_model_listener {
-    /** Called after the commissioned node set changes. */
-    void (*node_set_changed)(fabric_core_handle_t core, void *user_ctx);
+    /** Reconcile against the committed membership. The node array is borrowed under the CHIP lock. */
+    esp_err_t (*node_set_changed)(const core_node *nodes, size_t count, void *user_ctx);
     /** Called when the subscription is lost or stopped. A committed snapshot brings the node online. */
     void (*node_offline)(fabric_core_handle_t core, uint64_t node_id, void *user_ctx);
     /** Opens one report transaction for the given node. */

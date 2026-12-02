@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "manager/manager.h"
-#include "private/lock_guard.h"
 #include "manager/properties.h"
+#include "private/lock_guard.h"
 
 #include <cassert>
 #include <cstdio>
@@ -52,49 +52,6 @@ const data_model::cluster_adapter *find_cluster_state(data_model::device_set &se
     return nullptr;
 }
 
-void on_node_set_changed(fabric_core_handle_t, void *user_ctx)
-{
-    auto manager = static_cast<fabric_manager_handle_t>(user_ctx);
-    uint64_t *node_ids = nullptr;
-    size_t node_count = 0;
-    esp_err_t error = fabric_core_get_node_ids(manager->core, nullptr, 0, &node_count);
-    if (error != ESP_OK && error != ESP_ERR_INVALID_SIZE)
-        return;
-    if (node_count != 0) {
-        node_ids = static_cast<uint64_t *>(fabric_calloc(node_count, sizeof(uint64_t)));
-        if (!node_ids)
-            return;
-        error = fabric_core_get_node_ids(manager->core, node_ids, node_count, &node_count);
-        if (error != ESP_OK) {
-            free(node_ids);
-            return;
-        }
-    }
-
-    data_model::device_set filtered = {};
-    bool changed = false;
-    {
-        fabric::lock_guard lock(manager->state_mutex);
-        error = data_model::model::retain_nodes(manager, node_ids, node_count, &filtered);
-        changed = error == ESP_OK && filtered.device_count != manager->set.device_count;
-        if (changed) {
-            error = data_model::store::save(manager, filtered.devices, filtered.device_count, manager->next_device_id);
-        }
-        if (error == ESP_OK && changed) {
-            data_model::device_set previous = manager->set;
-            manager->set = filtered;
-            manager_signal_changes(manager, {FABRIC_DEVICE_METADATA | FABRIC_DEVICE_STATE, UINT32_MAX});
-            filtered = {};
-            data_model::model::free(&previous);
-        }
-    }
-    data_model::model::free(&filtered);
-    free(node_ids);
-    if (error != ESP_OK) {
-        ESP_LOGE(kTag, "failed to reconcile nodes: %s", esp_err_to_name(error));
-    }
-}
-
 void on_node_offline(fabric_core_handle_t, uint64_t node_id, void *user_ctx)
 {
     auto manager = static_cast<fabric_manager_handle_t>(user_ctx);
@@ -112,6 +69,23 @@ void on_node_offline(fabric_core_handle_t, uint64_t node_id, void *user_ctx)
 }
 
 } // namespace
+
+esp_err_t data_model::node_set_changed(const core_node *nodes, size_t count, void *user_ctx)
+{
+    auto manager = static_cast<fabric_manager_handle_t>(user_ctx);
+    fabric::lock_guard lock(manager->state_mutex);
+    if (data_model::model::retain_nodes(manager->set, nodes, count)) {
+        manager->identity_save_pending = true;
+        manager_signal_changes(manager, {FABRIC_DEVICE_METADATA | FABRIC_DEVICE_STATE, UINT32_MAX});
+    }
+    if (!manager->identity_save_pending)
+        return ESP_OK;
+    esp_err_t err =
+        data_model::store::save(manager, manager->set.devices, manager->set.device_count, manager->next_device_id);
+    if (err == ESP_OK)
+        manager->identity_save_pending = false;
+    return err;
+}
 
 void manager_signal_changes(fabric_manager_handle_t manager, data_model::changes changed)
 {
@@ -145,7 +119,7 @@ esp_err_t fabric_manager_create(fabric_core_handle_t core, fabric_manager_handle
         return error;
     }
     const core_model_listener listener = {
-        .node_set_changed = on_node_set_changed,
+        .node_set_changed = data_model::node_set_changed,
         .node_offline = on_node_offline,
         .report_begin = data_model::report_begin,
         .attribute_reported = data_model::attribute_reported,

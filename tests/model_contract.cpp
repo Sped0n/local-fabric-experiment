@@ -12,6 +12,7 @@
 #include "nvs_flash.h"
 #include <app-common/zap-generated/cluster-objects.h>
 #include <app/data-model/List.h>
+#include <atomic>
 #include <cassert>
 #include <cstdlib>
 #include <cstring>
@@ -19,8 +20,8 @@
 #include <sys/time.h>
 #include "../examples/demo/main/json_memory.h"
 #include "manager/manager.h"
-#include "private/lock_guard.h"
 #include "private/json.h"
+#include "private/lock_guard.h"
 #include "private/utf8.h"
 
 namespace {
@@ -76,7 +77,7 @@ void test_rvc_mode_tags()
 }
 
 void emit(fabric_manager *manager, uint32_t cluster, uint32_t attribute, bool list, int16_t value,
-          uint16_t endpoint_id = endpoint)
+          uint16_t endpoint_id = endpoint, uint64_t node_id = node)
 {
     uint8_t bytes[32];
     chip::TLV::TLVWriter writer;
@@ -100,7 +101,7 @@ void emit(fabric_manager *manager, uint32_t cluster, uint32_t attribute, bool li
     chip::TLV::TLVReader reader;
     reader.Init(bytes, writer.GetLengthWritten());
     assert(reader.Next() == CHIP_NO_ERROR);
-    core_attribute_report report = {{{node, endpoint_id}, cluster, attribute}, &reader, CHIP_NO_ERROR};
+    core_attribute_report report = {{{node_id, endpoint_id}, cluster, attribute}, &reader, CHIP_NO_ERROR};
     data_model::attribute_reported(nullptr, &report, manager);
 }
 void update(fabric_manager *manager, int16_t value, bool initial = false, esp_err_t outcome = ESP_OK)
@@ -119,7 +120,61 @@ void update(fabric_manager *manager, int16_t value, bool initial = false, esp_er
     data_model::report_end(nullptr, node, outcome, manager);
 }
 
+// Start with two siblings on the old node and one live endpoint on a retained node.
+void test_directory_reconciliation(fabric_manager *manager)
+{
+    constexpr uint64_t retained = node + 1;
+    data_model::report_begin(nullptr, retained, true, manager);
+    emit(manager, 0x001d, 1, true, 0, endpoint, retained);
+    emit(manager, pressure, 0, false, 1020, endpoint, retained);
+    ESP_ERROR_CHECK(data_model::report_end(nullptr, retained, ESP_OK, manager));
+    auto &set = manager->set;
+    assert(set.device_count == 3 && set.devices[2].node_id == retained);
+    const auto id = set.devices[2].id;
+    const auto next = manager->next_device_id;
+    ESP_ERROR_CHECK(fabric_manager_set_device_identity(manager, id, "Keep", "Office"));
+    const core_node membership[] = {{.node_id = retained}};
+    const auto nvs = manager->nvs;
+    manager->nvs = 0;
+    assert(data_model::node_set_changed(membership, 1, manager) == ESP_ERR_NVS_INVALID_HANDLE);
+    assert(set.device_count == 1 && set.devices[0].id == id && set.devices[0].first_endpoint == 0);
+    assert(set.endpoint_count == 1 && set.endpoints[0].device_index == 0 && set.endpoints[0].first_cluster == 0);
+    fabric_property_path_t path = {
+        .device = id, .endpoint = endpoint, .cluster = "pressure_measurement", .property = "pressure_hpa"};
+    cJSON *property = nullptr;
+    ESP_ERROR_CHECK(fabric_manager_property(manager, &path, &property));
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItem(property, "value")) == 1020);
+    cJSON_Delete(property);
+    manager->nvs = nvs;
+    // If power is lost before the retry, the old blob is still valid. Startup must prune it too.
+    data_model::model::free(&set);
+    ESP_ERROR_CHECK(data_model::store::load(manager, &set.devices, &set.device_count));
+    assert(set.device_count == 3 && reinterpret_cast<uintptr_t>(set.devices) % alignof(data_model::device) == 0);
+    manager->identity_save_pending = false;
+    manager->nvs = 0;
+    assert(data_model::node_set_changed(membership, 1, manager) == ESP_ERR_NVS_INVALID_HANDLE);
+    assert(set.device_count == 1 && !strcmp(set.devices[0].name, "Keep"));
+    manager->nvs = nvs;
+    ESP_ERROR_CHECK(data_model::node_set_changed(membership, 1, manager)); // Retry with membership unchanged.
+    data_model::model::free(&set);
+    ESP_ERROR_CHECK(data_model::store::load(manager, &set.devices, &set.device_count));
+    assert(set.device_count == 1 && set.devices[0].id == id && !strcmp(set.devices[0].room, "Office") &&
+           manager->next_device_id == next);
+    ESP_ERROR_CHECK(data_model::node_set_changed(nullptr, 0, manager));
+    assert(!set.device_count && manager->next_device_id == next);
+}
+
 #if CONFIG_FABRIC_AUTOMATION
+static std::atomic<int> fail_after{-1};
+static SemaphoreHandle_t allocation_failed;
+static void *test_json_alloc(size_t bytes)
+{
+    if (fail_after.load() >= 0 && !strcmp(pcTaskGetName(nullptr), "fabric_rules") && fail_after.fetch_sub(1) == 0) {
+        xSemaphoreGive(allocation_failed);
+        return nullptr;
+    }
+    return heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
 // Hold an accepted command at the adapter boundary. No hardware timing assumptions: the test decides
 // when submission returns and when the old reply arrives, including an inline callback.
 fabric_rule_version_t versions[2]{};
@@ -387,6 +442,13 @@ extern "C" void app_main()
     ESP_LOGI("contract", "PASS: device activity, baseline, filtering and bounded retention");
     fabric_manager_remove_signal(&manager, signal, &observed);
 #if CONFIG_FABRIC_AUTOMATION
+#ifndef FABRIC_MCP_HEAP_PROFILE
+    // Install before starting any JSON-using worker. The heap profiler uses the shipping allocator.
+    allocation_failed = xSemaphoreCreateBinary();
+    assert(allocation_failed);
+    cJSON_Hooks hooks = {.malloc_fn = test_json_alloc, .free_fn = heap_caps_free};
+    cJSON_InitHooks(&hooks);
+#endif
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     auto fired = xSemaphoreCreateBinary();
     assert(fired);
@@ -454,6 +516,15 @@ extern "C" void app_main()
             ESP_LOGE("contract", "pressure %d: expected hook %d got %d", pressure_value, expected, actual);
         assert(actual == expected);
     };
+    // Lose the report above 1000 first while sampling, then while copying the sample into the rule.
+    // The next successful above-threshold report must still compare against the last good reading below.
+    for (int n : {0, 1}) {
+        fail_after = n;
+        update(&manager, 1003);
+        assert(xSemaphoreTake(allocation_failed, pdMS_TO_TICKS(500)) == pdTRUE);
+        check(1004, true);
+        check(999, false);
+    }
     check(1001, true);
     check(1002, false); // A report above threshold is not another edge.
     check(999, false);
@@ -696,6 +767,8 @@ extern "C" void app_main()
     ESP_ERROR_CHECK(nvs_erase_key(rules, "r32"));
     ESP_ERROR_CHECK(nvs_commit(rules));
     nvs_close(rules);
+    demo_init_json_memory();
+    vSemaphoreDelete(allocation_failed);
     vSemaphoreDelete(notifications);
     vSemaphoreDelete(fired);
     ESP_LOGI("contract", "PASS: contact edge runs action without HTTP");
@@ -731,5 +804,6 @@ extern "C" void app_main()
     data_model::report_end(nullptr, node, ESP_OK, &manager);
     assert(observed.calls == 1 && observed.devices == (hints[0] | hints[1]));
     fabric_manager_remove_signal(&manager, signal, &observed);
+    test_directory_reconciliation(&manager);
     ESP_LOGI("contract", "PASS: pressure, atomic discard, scalar reads and automation");
 }

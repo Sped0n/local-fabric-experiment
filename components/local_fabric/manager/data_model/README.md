@@ -2,7 +2,7 @@
 
 Manager commits a whole successful CHIP report before waking subscribers. The initial Descriptor report resolves logical devices and endpoint groups. Incremental reports update adapter scalars and immutable metadata in one locked commit. The model keeps native precision but notifies consumers about differences in the public cluster (properties, schemas or actions). Only changed public property values go to Device activity. Each initial report starts fresh: missing values are not carried forward from an earlier subscription. Comparing property values does not build JSON objects. Subscribers independently acquire their current views. A gap establishes a new baseline; there is no event replay.
 
-Device identifiers are durable; live properties are not. Reconnects write NVS only if the persisted identities or next device ID change. A failed write does not publish the replacement or consume device IDs. Removal operates on the underlying node, including sibling logical devices; other nodes retain their subscriptions. See [SCHEMA.md](SCHEMA.md) for capability and action contracts.
+Device identifiers are durable; live properties are not. Reconnects write NVS only if the persisted identities or next device ID change. A failed report commit does not publish the replacement or consume device IDs. Once Core removes a node, all its logical devices disappear from the live directory even if saving that directory fails. Only the directory save is retried; Manager also reconciles restored identities against Core membership before serving them. Other nodes retain their subscriptions. See [SCHEMA.md](SCHEMA.md) for capability and action contracts.
 
 ### Report cost on ESP32-S31
 
@@ -36,6 +36,8 @@ Compared with `4d59409` using the same firmware fixture: one device with four cl
 | Thermostat property | 72 → 69 | 7,648 → 7,279 | 4,088 → 3,908 | 1,808 → 1,792 |
 | Activity | 64 → 61 | 32,251 → 27,104 | 17,984 → 13,128 | 13,740 → 13,468 |
 | Saved rules | 55 → 52 | 7,942 → 7,311 | 4,288 → 3,868 | 2,012 → 1,996 |
+
+With 32 saved definitions of 3,072 bytes each, five emulator list reads held the evaluation mutex for a median of 25.5 ms. Rule lists now take only the storage mutex; median read time remained 25.5 ms. Writers serialize with readers and take the evaluation mutex only to install the committed rule.
 
 The five resource payloads were byte-identical. MCP quotes text directly into the final reply and releases the resource before sending. Small metadata reads use 116 more peak PSRAM bytes in exchange for lower internal usage. Full-state reads also avoid allocating the envelope for each cluster.
 

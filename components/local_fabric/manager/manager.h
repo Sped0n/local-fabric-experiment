@@ -46,8 +46,7 @@ namespace model {
 esp_err_t snapshot(const device_set &source, device_set *out);
 esp_err_t replace_node(fabric_manager_handle_t manager, const report &value, device_set *out_set);
 changes apply(fabric_manager_handle_t manager, const report &value);
-esp_err_t retain_nodes(fabric_manager_handle_t manager, const uint64_t *node_ids, size_t node_count,
-                       device_set *out_set);
+bool retain_nodes(device_set &set, const core_node *nodes, size_t node_count);
 void free(device_set *set);
 } // namespace model
 
@@ -61,6 +60,7 @@ char *detail(const device_set &set, const device &value);
 
 } // namespace json
 
+esp_err_t node_set_changed(const core_node *nodes, size_t count, void *user_ctx);
 void free_report(report *transaction);
 void report_begin(fabric_core_handle_t core, uint64_t node_id, bool initial_report, void *user_ctx);
 void attribute_reported(fabric_core_handle_t core, const core_attribute_report *value, void *user_ctx);
@@ -90,4 +90,5 @@ struct fabric_manager {
         void *ctx;
     } signals[3];
     uint32_t next_baseline_id;
+    bool identity_save_pending;
 };

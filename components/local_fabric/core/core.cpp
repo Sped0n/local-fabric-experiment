@@ -40,6 +40,11 @@ void core_release_instance()
     portEXIT_CRITICAL(&s_core_instance_lock);
 }
 
+void retry_node_set(chip::System::Layer *, void *ctx)
+{
+    core_notify_node_set_changed(static_cast<fabric_core_handle_t>(ctx));
+}
+
 bool core_called_from_chip_context()
 {
     return chip::DeviceLayer::PlatformMgr().IsChipStackLockedByCurrentThread();
@@ -144,9 +149,10 @@ esp_err_t fabric_core_start(fabric_core_handle_t core)
 
     core->lifecycle = CORE_RUNNING;
     esp_err_t error = core_subscriptions_start(core);
-    if (error != ESP_OK) {
+    if (error != ESP_OK)
         core->lifecycle = CORE_STOPPED;
-    }
+    else
+        core_notify_node_set_changed(core);
     return error;
 }
 
@@ -164,6 +170,7 @@ esp_err_t fabric_core_stop(fabric_core_handle_t core)
         }
 
         core->lifecycle = CORE_STOPPING;
+        chip::DeviceLayer::SystemLayer().CancelTimer(retry_node_set, core);
         wait_for_requests = core->active_requests != 0;
         core_subscriptions_stop(core);
         core_chip_stop(core);
@@ -215,6 +222,7 @@ esp_err_t core_set_model_listener(fabric_core_handle_t core, const core_model_li
     }
     core->model_listener = *listener;
     core->model_listener_installed = true;
+    core_notify_node_set_changed(core); // Never publish restored identities for an already removed node.
     return ESP_OK;
 }
 
@@ -237,8 +245,18 @@ void core_notify_node_set_changed(fabric_core_handle_t core)
 {
     esp_matter::lock::ScopedChipStackLock lock(portMAX_DELAY);
     const auto &listener = core->model_listener;
-    if (core->lifecycle == CORE_RUNNING && core->model_listener_installed && listener.node_set_changed)
-        listener.node_set_changed(core, listener.user_ctx);
+    if (!core->model_listener_installed || !listener.node_set_changed || core->lifecycle == CORE_STOPPING)
+        return;
+    esp_err_t error = listener.node_set_changed(core->nodes, core->node_count, listener.user_ctx);
+    if (error == ESP_OK)
+        return;
+    ESP_LOGW(kTag, "device directory save pending: %s", esp_err_to_name(error));
+    if (core->lifecycle == CORE_RUNNING) {
+        CHIP_ERROR timer =
+            chip::DeviceLayer::SystemLayer().StartTimer(chip::System::Clock::Seconds16(5), retry_node_set, core);
+        if (timer != CHIP_NO_ERROR)
+            ESP_LOGE(kTag, "directory retry timer: %s", timer.AsString());
+    }
 }
 
 esp_err_t fabric_core_get_node_ids(fabric_core_handle_t core, uint64_t *node_ids, size_t capacity, size_t *out_count)
