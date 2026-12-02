@@ -168,4 +168,4 @@ idf.py -B build-contract -DIDF_TARGET=esp32s31 -DFABRIC_MODEL_TEST=ON build merg
 esp-emu --chip esp32s31 --firmware build-contract/test.bin --timeout 20 --exit-on 'PASS: pressure'
 ```
 
-The contract test checks real TLV reports, pressure units, threshold crossings and AND gates, atomic report discard, change signals and property reads, Lua rule restore and invalid-edit rejection, and cJSON allocations in PSRAM. The app installs the allocator hooks before starting any cJSON users.
+The contract test checks real TLV reports, pressure units, threshold crossings and AND gates, atomic report discard, change signals and property reads, Lua rule restore and invalid-edit rejection, and cJSON allocations in PSRAM. The app installs the allocator hooks before starting any cJSON users. For per-request allocation counts, peak heap and retained rule memory, see the [end-to-end heap profile](components/local_fabric/manager/data_model/README.md#end-to-end-heap-profile-esp32-s31-emulator).

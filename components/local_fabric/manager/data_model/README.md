@@ -25,6 +25,31 @@ The ESP32-S31 emulator contract benchmark alternates two readings over 32 report
 | Temperature measurement | 93 → 24 µs | 4,080 → 276 B |
 | Thermostat | 285 → 37 µs | 5,812 → 276 B |
 
+### End-to-end heap profile (ESP32-S31 emulator)
+
+Compared with `4d59409` using the same firmware fixture: one device with four clusters, one saved rule and a full 32-row activity history. Each request goes over a persistent, authenticated loopback HTTP connection. The IDF allocation hook counts all requested bytes on the HTTP task, not just cJSON. Calls and bytes are means over eight reads after warm-up. Peak is the largest drop in free heap during a read, including both client and server. These are not Wi-Fi latency measurements.
+
+| Resource | Allocations/read | Requested bytes/read | Peak internal bytes | Peak PSRAM bytes |
+|---|---:|---:|---:|---:|
+| Device metadata | 53 → 50 | 6,506 → 6,152 | 4,052 → 3,772 | 1,204 → 1,320 |
+| Device state | 121 → 98 | 12,280 → 10,269 | 5,048 → 3,844 | 3,840 → 3,656 |
+| Thermostat property | 72 → 69 | 7,648 → 7,279 | 4,088 → 3,908 | 1,808 → 1,792 |
+| Activity | 64 → 61 | 32,251 → 27,104 | 17,984 → 13,128 | 13,740 → 13,468 |
+| Saved rules | 55 → 52 | 7,942 → 7,311 | 4,288 → 3,868 | 2,012 → 1,996 |
+
+The five resource payloads were byte-identical. MCP quotes text directly into the final reply and releases the resource before sending. Small metadata reads use 116 more peak PSRAM bytes in exchange for lower internal usage. Full-state reads also avoid allocating the envelope for each cluster.
+
+A second workload sent eight pressure reports. Each ran Lua, read a thermostat scalar and completed a local action. Evaluation-worker allocations fell from 147 to 129 per run (6,908 → 6,223 requested bytes); whole-pipeline peak PSRAM fell from 6,252 to 5,820 bytes. Eight disabled rules with ~1.5 KiB Lua bodies retained 14,612 → 2,284 PSRAM bytes. Disabled rules are still validated and stored in full; enabling one loads its executable source into RAM.
+
+To reproduce from `examples/demo`, use a separate build directory and SDK configuration. Do not flash the profile fixture.
+
+```sh
+idf.py -B build-heap -DFABRIC_MODEL_TEST=ON -DFABRIC_MCP_HEAP_PROFILE=ON \
+  -DSDKCONFIG="$PWD/build-heap/sdkconfig" -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;../../tests/sdkconfig.heap" \
+  build merge-bin --output "$PWD/build-heap/test.bin"
+esp-emu --chip esp32s31 --firmware build-heap/test.bin --timeout 45 --exit-on 'PASS: MCP heap profile'
+```
+
 ### MCP and automation flows (ESP32-S31, 13 devices)
 
 Medians of 12 reads per resource. Allocations count cJSON calls in the MCP handler; bytes are cumulative requests, not peak heap. Board time is dispatch through reply construction, excluding network transmission. Request parsing, the final transport buffer, the activity snapshot and allocations on other tasks are outside the allocator counter.

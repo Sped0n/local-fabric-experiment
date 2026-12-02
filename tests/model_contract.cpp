@@ -4,6 +4,9 @@
 #include "esp_memory_utils.h"
 #include "esp_timer.h"
 #include "fabric_automation.h"
+#ifdef FABRIC_MCP_HEAP_PROFILE
+#include "mcp_heap.h"
+#endif
 #include "esp_event.h"
 #include "esp_netif_sntp.h"
 #include "nvs_flash.h"
@@ -406,6 +409,9 @@ extern "C" void app_main()
         R"rule({"enabled":true,"when":{"device":%lu,"endpoint":1,"cluster":"boolean_state","property":"state"},"source":"if event.current and not event.previous and matter.get_property(%lu,1,'pressure_measurement','pressure_hpa') < 1000 then automation.invoke_local('record',{}) end"})rule",
         (unsigned long)id, (unsigned long)id);
     ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
+#ifdef FABRIC_MCP_HEAP_PROFILE
+    mcp_heap_profile(&manager, automation, id, [](fabric_manager_handle_t m, int16_t v) { update(m, v); });
+#endif
     fabric_automation_close(automation);
     ESP_ERROR_CHECK(fabric_automation_init(&manager, actions, 2, &automation)); // restored rule
     const auto stale = versions[0];
@@ -630,13 +636,17 @@ extern "C" void app_main()
     ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     vTaskDelay(pdMS_TO_TICKS(60));
     constexpr int capacity = CONFIG_FABRIC_AUTOMATION_RUN_HISTORY_CAPACITY;
-    for (int i = 0; i < capacity + 2; i++) check(930 + i, true);
+    for (int i = 0; i < capacity + 2; i++) {
+        check(930 + i, true);
+        // The local action signals acceptance before the evaluation worker publishes its finished trace.
+        assert(xSemaphoreTake(notifications, pdMS_TO_TICKS(500)) == pdTRUE);
+    }
     ESP_ERROR_CHECK(fabric_automation_runs(automation, 0, &json));
     index = cJSON_Parse(json);
     free(json);
     auto finished = cJSON_GetObjectItem(index, "finished");
     assert(cJSON_GetObjectItem(index, "capacity")->valueint == capacity);
-    assert(uxSemaphoreGetCount(notifications) == capacity + 2);
+    assert(!uxSemaphoreGetCount(notifications));
     assert(cJSON_GetArraySize(finished) == capacity);
 
     assert(cJSON_GetObjectItem(cJSON_GetArrayItem(finished, 0), "id")->valueint == sleeping + capacity + 2);
@@ -658,7 +668,7 @@ extern "C" void app_main()
     ESP_ERROR_CHECK(fabric_automation_runs(automation, 0, &json));
     index = cJSON_Parse(json);
     free(json);
-    assert(uxSemaphoreGetCount(notifications) == capacity + 3);
+    assert(xSemaphoreTake(notifications, 0) == pdTRUE && !uxSemaphoreGetCount(notifications));
     finished = cJSON_GetObjectItem(index, "finished");
     assert(cJSON_GetArraySize(finished) == capacity);
     assert(cJSON_GetObjectItem(cJSON_GetArrayItem(finished, 0), "id")->valueint == sleeping);
