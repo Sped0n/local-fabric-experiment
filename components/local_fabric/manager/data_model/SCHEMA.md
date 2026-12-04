@@ -15,19 +15,13 @@
 
 ## Device JSON
 
-List: `{"devices": [<summary>, ...]}`. Summary fields:
+Both aggregate views are keyed by stable device ID. Metadata contains identity; state contains availability and endpoints. For example, the metadata view is:
 
 ```json
-{
-  "device_id": 7,
-  "type": "light",
-  "name": "Desk light",
-  "room": "Office",
-  "online": true
-}
+{"devices":{"7":{"type":"light","name":"Desk light","room":"Office"}}}
 ```
 
-Detail contains the summary fields plus `endpoints`:
+A single device detail combines both views and includes the ID:
 
 ```json
 {
@@ -42,7 +36,7 @@ Detail contains the summary fields plus `endpoints`:
       "clusters": {
         "level_control": {
           "properties": {
-            "level_percent": {"value": 65, "unit": "percent"}
+            "level_percent": {"type": "number", "value": 65, "unit": "percent", "min": 0, "max": 100, "step": 1}
           },
           "actions": {
             "set_level": {
@@ -64,11 +58,10 @@ Detail contains the summary fields plus `endpoints`:
 - Endpoint names come from Descriptor TagList labels, then recognized standard
   location/position tags, with `Endpoint N` as fallback. They may change with
   reports and do not determine identity or validity.
-- Each cluster contains `properties` and `actions` maps.
+- Each cluster contains `properties` and `actions` maps. A missing property is not an exposed capability. A present property with `value: null` has no known reading; a single-property read also returns a null value while offline.
 - Each property declares its semantic `type` (boolean, number, enum, or string) even when its `value` is unknown. Enums can advertise choices as strings or numeric `{value,label}` entries. Use the machine value for comparisons. Do not infer readable states from the actions.
 - Numbers declare `min`, `max`, `step` and a machine `unit`. Published values are rounded to the same grid used for visual thresholds: whole lux, whole hPa, 0.1 °C, 0.1% RH, or 0.5% battery. Native Matter report precision is unchanged. Thermostat setpoint commands reject values off the 0.1 °C grid; reported limits and deadband further constrain writes.
-- `value: null` means no usable authoritative report. An absent property or
-  cluster is unsupported by that endpoint.
+
 
 ## Actions
 

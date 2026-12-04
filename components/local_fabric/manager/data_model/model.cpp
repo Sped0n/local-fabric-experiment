@@ -22,6 +22,7 @@
 
 #include "esp_check.h"
 
+#include <bit>
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
@@ -49,6 +50,7 @@ const data_model::cluster_adapter *const kAdapters[] = {
     &data_model::clusters::rvc_mode::clean_mode_adapter,
     &data_model::clusters::rvc_operational_state::adapter,
 };
+static_assert(std::size(kAdapters) <= 32, "registered clusters must fit in the endpoint mask");
 
 const data_model::device *find_identity(const data_model::device_set &set, uint64_t node_id, uint16_t root_endpoint_id)
 {
@@ -82,8 +84,7 @@ const data_model::cluster *find_cluster(const data_model::device_set &set, uint6
 const data_model::reported_cluster *find_report(const data_model::report &report, uint16_t endpoint_id,
                                                 size_t adapter_index)
 {
-    for (size_t index = 0; index < report.cluster_count; ++index) {
-        const auto &cluster = report.clusters[index];
+    for (const auto &cluster : report.clusters()) {
         if (cluster.endpoint_id == endpoint_id && cluster.adapter_index == adapter_index) {
             return &cluster;
         }
@@ -139,17 +140,7 @@ void count(const data_model::device_set &set, const data_model::device &device, 
     }
 }
 
-size_t count_clusters(uint32_t mask)
-{
-    size_t count = 0;
-    for (size_t index = 0; index < data_model::cluster_count(); ++index) {
-        if (mask & (UINT32_C(1) << index))
-            ++count;
-    }
-    return count;
-}
-
-void count_replacement(const data_model::device_set &current, const data_model::report &report,
+esp_err_t count_replacement(const data_model::device_set &current, const data_model::report &report,
                        const uint16_t *endpoint_roots, size_t *retained_count, size_t *endpoint_count,
                        size_t *cluster_count)
 {
@@ -161,11 +152,15 @@ void count_replacement(const data_model::device_set &current, const data_model::
         }
     }
     for (size_t index = 0; index < report.endpoint_count; ++index) {
+        const int selected = std::popcount(report.descriptor->endpoints[index].cluster_mask);
+        if (selected > CONFIG_FABRIC_MANAGER_MAX_CLUSTERS_PER_ENDPOINT)
+            return ESP_ERR_INVALID_SIZE;
         if (endpoint_roots[index] != 0) {
             ++*endpoint_count;
-            *cluster_count += count_clusters(report.descriptor->endpoints[index].cluster_mask);
+            *cluster_count += selected;
         }
     }
+    return ESP_OK;
 }
 
 void copy_retained(const data_model::device_set &current, uint64_t replaced_node_id,
@@ -235,9 +230,9 @@ esp_err_t append_group(fabric_manager_handle_t manager, const data_model::report
         const auto &reported_endpoint = report.descriptor->endpoints[index];
         auto &endpoint = replacement.endpoints[*endpoint_cursor];
         endpoint.device_index = device_index;
-        endpoint.endpoint_id = reported_endpoint.endpoint_id;
-        const char *name = reported_endpoint.tag_name;
-        if (!reported_endpoint.tag_list_reported) {
+        endpoint.endpoint_id = report.endpoint_ids[index];
+        const char *name = report.name_for(endpoint.endpoint_id);
+        if (!name) {
             for (size_t old_index = 0; old_index < manager->set.endpoint_count; ++old_index) {
                 const auto &old = manager->set.endpoints[old_index];
                 if (old.endpoint_id == endpoint.endpoint_id &&
@@ -247,7 +242,7 @@ esp_err_t append_group(fabric_manager_handle_t manager, const data_model::report
                 }
             }
         }
-        if (name[0]) {
+        if (name && name[0]) {
             snprintf(endpoint.name, sizeof(endpoint.name), "%s", name);
         } else {
             snprintf(endpoint.name, sizeof(endpoint.name), "Endpoint %u", endpoint.endpoint_id);
@@ -272,13 +267,12 @@ size_t data_model::cluster_count(void)
     return sizeof(kAdapters) / sizeof(kAdapters[0]);
 }
 
-const data_model::cluster_adapter *data_model::find_cluster(uint32_t cluster_id)
+size_t data_model::cluster_index(uint32_t cluster_id)
 {
-    for (const auto *adapter : kAdapters) {
-        if (adapter->cluster_id == cluster_id)
-            return adapter;
-    }
-    return nullptr;
+    for (size_t i = 0; i < std::size(kAdapters); ++i)
+        if (kAdapters[i]->cluster_id == cluster_id)
+            return i;
+    return std::size(kAdapters);
 }
 
 esp_err_t data_model::model::snapshot(const device_set &source, device_set *out)
@@ -308,7 +302,8 @@ esp_err_t data_model::model::replace_node(fabric_manager_handle_t manager, const
     size_t retained_count = 0;
     size_t endpoint_count = 0;
     size_t cluster_count = 0;
-    count_replacement(manager->set, report, endpoint_roots, &retained_count, &endpoint_count, &cluster_count);
+    ESP_RETURN_ON_ERROR(count_replacement(manager->set, report, endpoint_roots, &retained_count, &endpoint_count,
+                                          &cluster_count), kTag, "count replacement clusters");
 
     data_model::device_set replacement = {};
     ESP_RETURN_ON_ERROR(allocate(replacement, retained_count + group_count, endpoint_count, cluster_count), kTag,
@@ -333,10 +328,7 @@ esp_err_t data_model::model::replace_node(fabric_manager_handle_t manager, const
 data_model::changes data_model::model::apply(fabric_manager_handle_t manager, const data_model::report &report)
 {
     changes changed = {};
-    for (size_t i = 0; i < report.cluster_count; ++i) {
-        const auto &incoming = report.clusters[i];
-        if (!incoming.touched)
-            continue;
+    for (const auto &incoming : report.clusters()) {
         const auto *adapter = data_model::cluster_at(incoming.adapter_index);
         auto *cluster = const_cast<data_model::cluster *>(
             find_cluster(manager->set, report.node_id, incoming.endpoint_id, adapter));
@@ -357,21 +349,16 @@ data_model::changes data_model::model::apply(fabric_manager_handle_t manager, co
         }
         before = after; // Commit raw state even if the public value is unchanged or comparison failed.
     }
-    if (!report.descriptor)
-        return changed;
-    for (size_t index = 0; index < report.endpoint_count; ++index) {
-        const auto &reported = report.descriptor->endpoints[index];
-        if (!reported.tag_list_reported)
-            continue;
+    for (auto *reported = report.names; reported; reported = reported->next) {
         for (size_t offset = 0; offset < manager->set.endpoint_count; ++offset) {
             auto &endpoint = manager->set.endpoints[offset];
-            if (endpoint.endpoint_id != reported.endpoint_id ||
+            if (endpoint.endpoint_id != reported->id ||
                 manager->set.devices[endpoint.device_index].node_id != report.node_id) {
                 continue;
             }
             char name[MANAGER_ENDPOINT_NAME_MAX];
-            if (reported.tag_name[0]) {
-                snprintf(name, sizeof(name), "%s", reported.tag_name);
+            if (reported->text[0]) {
+                snprintf(name, sizeof(name), "%s", reported->text);
             } else {
                 snprintf(name, sizeof(name), "Endpoint %u", endpoint.endpoint_id);
             }

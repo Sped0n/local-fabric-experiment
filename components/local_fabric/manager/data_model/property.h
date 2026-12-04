@@ -7,9 +7,12 @@ struct property_value {
     const char *name;
     const char *unit;
     property_type type;
-    double number;
-    const char *text;
     uint16_t choices, actions;
+    union {
+        double number;
+        bool boolean;
+        const char *text;
+    };
     double action_min, action_max;
 };
 } // namespace data_model

@@ -13,8 +13,7 @@ namespace data_model::clusters::temperature_measurement {
 namespace {
 constexpr uint32_t kClusterId = UINT32_C(0x0402);
 struct state {
-    bool reported;
-    bool is_null;
+    bool known;
     int16_t hundredths_celsius;
 };
 static_assert(sizeof(state) <= MANAGER_CLUSTER_STATE_MAX);
@@ -26,8 +25,7 @@ CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader,
     ReturnErrorOnFailure(chip::app::DataModel::Decode(reader, value));
     VerifyOrReturnError(value.IsNull() || value.Value() >= -27315, CHIP_ERROR_INVALID_ARGUMENT);
     auto &current = *reinterpret_cast<state *>(storage->bytes);
-    current.reported = true;
-    current.is_null = value.IsNull();
+    current.known = !value.IsNull();
     current.hundredths_celsius = value.IsNull() ? 0 : value.Value();
     return CHIP_NO_ERROR;
 }
@@ -37,20 +35,17 @@ property_value property(const cluster_state &storage, unsigned)
     memcpy(&m, storage.bytes, sizeof(m));
     return {.name = "temperature_celsius",
             .unit = "celsius",
-            .type = m.reported && !m.is_null ? property_type::number : property_type::unknown,
+            .type = m.known ? property_type::number : property_type::unknown,
             .number = std::round((m.hundredths_celsius / 100.0) * 10) / 10};
 }
-esp_err_t encode_json(const cluster_state *storage, cJSON *properties, cJSON *)
+esp_err_t describe_property(const cluster_state &, unsigned, const property_value &, cJSON *out)
 {
-    const auto v = property(*storage, 0);
-    return json::number_property(properties, v.name,
-                                 v.type == property_type::number ? cJSON_CreateNumber(v.number) : cJSON_CreateNull(),
-                                 v.unit, -273.2, 327.7, 10);
+    return json::numeric_schema(out, -273.2, 327.7, 0.1);
 }
 } // namespace
 const data_model::cluster_adapter adapter = {.key = "temperature_measurement",
                                              .cluster_id = kClusterId,
                                              .decode_attribute = decode_attribute,
-                                             .encode_json = encode_json,
+                                             .describe_property = describe_property,
                                              .property = property};
 } // namespace data_model::clusters::temperature_measurement

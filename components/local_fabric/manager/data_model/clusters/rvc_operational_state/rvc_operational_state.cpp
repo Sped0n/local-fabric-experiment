@@ -114,26 +114,23 @@ property_value property(const cluster_state &storage, unsigned)
     const auto &s = *reinterpret_cast<const state *>(storage.bytes);
     return {.name = "state",
             .type = s.reported ? property_type::text : property_type::unknown,
-            .text = state_name(s.value),
             .choices = s.states,
-            .actions = s.command_mask};
+            .actions = s.command_mask,
+            .text = state_name(s.value)};
 }
-esp_err_t encode_json(const cluster_state *storage, cJSON *properties, cJSON *actions)
+esp_err_t describe_property(const cluster_state &, unsigned, const property_value &current, cJSON *out)
 {
-    const auto current = property(*storage, 0);
-    ESP_RETURN_ON_ERROR(
-        json::add_property(properties, current.name, "enum",
-                           current.type == property_type::text ? cJSON_CreateString(current.text) : cJSON_CreateNull()),
-        "rvc_operational_state", "encode state");
+    ESP_RETURN_ON_ERROR(json::enum_schema(out), "rvc_operational_state", "state type");
     const char *choices[11];
     size_t count = 0;
     for (uint8_t i = 0; i < 11; i++)
         if (current.choices & (1u << i))
             choices[count++] = state_name(i < 4 ? i : i + 0x40 - 4);
-    ESP_RETURN_ON_ERROR(json::set_enum_choices(properties, current.name, cJSON_CreateStringArray(choices, count)),
-                        "rvc_operational_state", "encode choices");
-    if (!actions)
-        return ESP_OK;
+    return json::set_enum_choices(out, cJSON_CreateStringArray(choices, count));
+}
+esp_err_t describe_actions(const cluster_state &storage, cJSON *actions)
+{
+    const auto current = property(storage, 0);
     if ((current.actions & 1 && !json::add_action(actions, "pause")) ||
         (current.actions & 2 && !json::add_action(actions, "resume")) ||
         (current.actions & 4 && !json::add_action(actions, "go_home"))) {
@@ -180,7 +177,8 @@ const cluster_adapter adapter = {
     .key = "rvc_operational_state",
     .cluster_id = kClusterId,
     .decode_attribute = decode_attribute,
-    .encode_json = encode_json,
+    .describe_property = describe_property,
+    .describe_actions = describe_actions,
     .invoke_action = invoke_action,
     .property = property,
 };

@@ -15,6 +15,7 @@ typedef struct {
     bool truncated;
     union {
         double number;
+        bool boolean;
         char text[40];
     } value;
 } device_activity_entry_t;

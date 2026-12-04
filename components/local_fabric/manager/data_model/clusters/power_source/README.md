@@ -5,7 +5,7 @@ Matter cluster `0x002F`, published as `power_source`. Manager converts `BatPerce
 ```json
 {
   "properties": {
-    "battery_percent": {"value": 86, "unit": "percent"}
+    "battery_percent": {"value": 85.5, "unit": "percent"}
   },
   "actions": {}
 }

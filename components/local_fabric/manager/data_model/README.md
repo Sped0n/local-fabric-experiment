@@ -6,7 +6,7 @@ Device identifiers are durable; live properties are not. Reconnects write NVS on
 
 ### Report cost on ESP32-S31
 
-Ordinary property reports do not allocate endpoint descriptors. Two cluster entries fit in the report itself. Larger transactions grow on demand up to the configured endpoint and cluster limits. Old and new public values use the same adapter as a client read; only static schema keys, type names and units are borrowed. Device-provided text is still owned.
+Only initial reports allocate discovery data. Ordinary reports ignore DeviceTypeList, ServerList and PartsList; a valid TagList stages only the affected endpoint name. Names and values commit together. Two cluster entries fit in the report itself. Larger transactions grow on demand up to the configured endpoint and cluster limits. Old and new public values use the same adapter as a client read; only static schema keys, type names and units are borrowed. Device-provided text is still owned.
 
 Historical board medians, before descriptor allocation became conditional and adapters exposed typed properties, over 24 contact toggles of the commissioned multi-endpoint fixture, each verified by an MCP read. Report begin includes allocation and initialization. JSON counts and allocator time cover the reporting task during commit, not HTTP, radio, or whole-system heap traffic. Profiling hooks were removed from the shipping build.
 
@@ -22,8 +22,8 @@ The ESP32-S31 emulator contract benchmark alternates two readings over 32 report
 
 | Report | Mean time, before → after | Peak temporary PSRAM, before → after |
 |---|---:|---:|
-| Temperature measurement | 93 → 24 µs | 4,080 → 276 B |
-| Thermostat | 285 → 37 µs | 5,812 → 276 B |
+| Temperature measurement | 93 → 24 µs | 4,080 → 236 B |
+| Thermostat | 285 → 36 µs | 5,812 → 236 B |
 
 ### End-to-end heap profile (ESP32-S31 emulator)
 
@@ -67,6 +67,6 @@ Medians of 12 reads per resource. Allocations count cJSON calls in the MCP handl
 
 Full-state reads copy the current devices, endpoints and clusters under the manager lock, retain immutable adapter metadata, then encode outside the lock. With two continuous full-state readers and 72 verified contact changes, the p95 read lock hold fell from 9.14 ms to 1.48 ms. The report path’s combined p95 wait to sample committed state and acquire the commit lock fell from 5.30 ms to 0.039 ms. Most contention was during sampling, not commit. On this 13-device, 13-endpoint, 19-cluster fixture the copy costs 4,136 bytes of temporary array storage per concurrent full-state read (excludes allocator overhead). Metadata-only reads do not make this copy.
 
-The handler assembles one reply buffer. History and topology writers no longer retain a JSON tree for the entire result; cluster schemas are still built one cluster at a time. Exact property reads omit action schemas. There is no response cache or persistent pool.
+The handler assembles one reply buffer. History and topology writers no longer retain a JSON tree for the entire result; cluster schemas are still built one cluster at a time. Exact property reads encode only the requested descriptor, with no sibling properties or action schemas. There is no response cache or persistent pool.
 
 The workload also exercised rule save/remove, identity writes, device and trace details, rule and action listings, exact subscriptions, and action-to-report delivery. Across 34 contact changes driving a light, median end-to-end time was 284 → 276 ms (p95 305 → 309 ms): no clear change in device latency. A separate VM probe measured 119 allocation/reallocation calls, 4,511 B peak live Lua memory and 0.48 ms in allocation out of 3.44 ms per invocation of that rule. This does not measure all CHIP, NVS or network stack allocations.

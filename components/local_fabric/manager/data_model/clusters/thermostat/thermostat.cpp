@@ -116,8 +116,9 @@ bool mode_supported(const state &current, uint8_t mode)
 
 bool setpoint_bounds(const state &current, bool heating, double *minimum, double *maximum)
 {
-    const uint16_t required = heating ? kMinHeatReported | kMaxHeatReported : kMinCoolReported | kMaxCoolReported;
-    if ((current.flags & (required | kModeReported)) != (required | kModeReported))
+    const uint16_t required = kModeReported | (heating ? kHeatingReported | kMinHeatReported | kMaxHeatReported
+                                                      : kCoolingReported | kMinCoolReported | kMaxCoolReported);
+    if ((current.flags & required) != required)
         return false;
     int16_t low = heating ? current.min_heat : current.min_cool;
     int16_t high = heating ? current.max_heat : current.max_cool;
@@ -245,49 +246,45 @@ property_value property(const cluster_state &storage, unsigned i)
         v.actions = 1;
     return v;
 }
-esp_err_t encode_json(const cluster_state *storage, cJSON *properties, cJSON *actions)
+unsigned mode_names(uint16_t mask, const char *(&names)[4])
 {
-    for (unsigned i = 0; i < 4; i++) {
-        const auto v = property(*storage, i);
-        if (!v.name)
-            continue;
-        if (i == 1) {
-            ESP_RETURN_ON_ERROR(json::add_property(properties, v.name, "enum",
-                                                   v.text ? cJSON_CreateString(v.text) : cJSON_CreateNull()),
-                                "thermostat", "encode mode");
-            if (!v.text)
-                continue;
-            const char *names[4];
-            unsigned count = 0;
-            for (unsigned j = 0; j < 4; j++)
-                if (v.choices & (1u << j))
-                    names[count++] = mode_name(mode_ids[j]);
-            ESP_RETURN_ON_ERROR(json::set_enum_choices(properties, v.name, cJSON_CreateStringArray(names, count)),
-                                "thermostat", "encode choices");
-            if (actions && count) {
-                auto *args = json::add_action(actions, "set_mode");
-                if (!args)
-                    return ESP_ERR_NO_MEM;
-                ESP_RETURN_ON_ERROR(json::add_string_argument(args, "mode", names, count), "thermostat", "mode action");
-            }
-        } else {
-            ESP_RETURN_ON_ERROR(json::number_property(properties, v.name,
-                                                      v.type == property_type::unknown ? cJSON_CreateNull()
-                                                                                       : cJSON_CreateNumber(v.number),
-                                                      v.unit, -273.2, 327.7, 10),
-                                "thermostat", "encode temperature");
-            if (actions && v.actions) {
-                auto *args = json::add_action(actions, i == 2 ? "set_heating_setpoint" : "set_cooling_setpoint");
-                if (!args)
-                    return ESP_ERR_NO_MEM;
-                ESP_RETURN_ON_ERROR(
-                    json::add_number_argument(args, "temperature_c", v.action_min, v.action_max, 0.1, v.unit),
-                    "thermostat", "setpoint action");
-            }
-        }
+    unsigned n = 0;
+    for (unsigned i = 0; i < 4; ++i)
+        if (mask & (1u << i)) names[n++] = mode_name(mode_ids[i]);
+    return n;
+}
+esp_err_t describe_property(const cluster_state &, unsigned index, const property_value &v, cJSON *out)
+{
+    if (index != 1)
+        return json::numeric_schema(out, -273.2, 327.7, 0.1);
+    ESP_RETURN_ON_ERROR(json::enum_schema(out), "thermostat", "mode type");
+    if (v.type == property_type::unknown) return ESP_OK;
+    const char *names[4];
+    const auto count = mode_names(v.choices, names);
+    return json::set_enum_choices(out, cJSON_CreateStringArray(names, count));
+}
+esp_err_t describe_actions(const cluster_state &storage, cJSON *actions)
+{
+    const auto mode = property(storage, 1);
+    if (mode.choices) {
+        const char *names[4];
+        const auto count = mode_names(mode.choices, names);
+        auto *args = json::add_action(actions, "set_mode");
+        if (!args) return ESP_ERR_NO_MEM;
+        ESP_RETURN_ON_ERROR(json::add_string_argument(args, "mode", names, count), "thermostat", "mode argument");
+    }
+    for (unsigned i : {2u, 3u}) {
+        const auto v = property(storage, i);
+        if (!v.actions) continue;
+        auto *args = json::add_action(actions, i == 2 ? "set_heating_setpoint" : "set_cooling_setpoint");
+        if (!args) return ESP_ERR_NO_MEM;
+        ESP_RETURN_ON_ERROR(json::add_number_argument(args, "temperature_c", v.action_min, v.action_max, 0.1, "celsius"),
+                            "thermostat", "setpoint argument");
     }
     return ESP_OK;
 }
+
+
 esp_err_t write(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id, uint32_t attribute_id,
                 const fabric_core_value_t &value, fabric_core_completion_cb_t completion_cb, void *user_ctx)
 {
@@ -350,7 +347,8 @@ const cluster_adapter adapter = {
     .key = "thermostat",
     .cluster_id = kClusterId,
     .decode_attribute = decode_attribute,
-    .encode_json = encode_json,
+    .describe_property = describe_property,
+    .describe_actions = describe_actions,
     .invoke_action = invoke_action,
     .property = property,
     .property_count = 4,

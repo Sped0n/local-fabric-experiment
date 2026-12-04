@@ -137,28 +137,26 @@ property_value property(const cluster_state &storage, unsigned)
     return {
         .name = "mode", .type = s.reported ? property_type::number : property_type::unknown, .number = double(s.mode)};
 }
-esp_err_t encode_json(const cluster_state *storage, cJSON *properties, cJSON *actions)
+esp_err_t describe_property(const cluster_state &storage, unsigned, const property_value &current, cJSON *out)
 {
-    const auto current = property(*storage, 0);
-    const cJSON *modes = storage->metadata.get();
-    const cJSON *choice = current.type == property_type::number ? find_mode(modes, current.number) : nullptr;
-    const cJSON *label = choice ? cJSON_GetObjectItemCaseSensitive(choice, "label") : nullptr;
-    ESP_RETURN_ON_ERROR(json::add_property(properties, current.name, "enum",
-                                           current.type == property_type::number ? cJSON_CreateNumber(current.number)
-                                                                                 : cJSON_CreateNull()),
-                        "rvc_mode", "encode mode");
+    ESP_RETURN_ON_ERROR(json::enum_schema(out), "rvc_mode", "mode type");
+    const cJSON *modes = storage.metadata.get();
     if (current.type == property_type::number) {
-        cJSON *mode = cJSON_GetObjectItemCaseSensitive(properties, "mode");
+        const auto *choice = find_mode(modes, current.number);
+        const auto *label = choice ? cJSON_GetObjectItemCaseSensitive(choice, "label") : nullptr;
         char fallback[18];
         snprintf(fallback, sizeof(fallback), "Mode %u", (unsigned)current.number);
-        if (!cJSON_AddStringToObject(mode, "label", label ? label->valuestring : fallback))
+        if (!cJSON_AddStringToObject(out, "label", label ? label->valuestring : fallback))
             return ESP_ERR_NO_MEM;
     }
     if (!modes || !cJSON_GetArraySize(modes))
         return ESP_OK;
-    ESP_RETURN_ON_ERROR(json::set_enum_choices(properties, "mode", cJSON_Duplicate(modes, true)), "rvc_mode",
-                        "encode choices");
-    if (!actions)
+    return json::set_enum_choices(out, cJSON_Duplicate(modes, true));
+}
+esp_err_t describe_actions(const cluster_state &storage, cJSON *actions)
+{
+    const auto *modes = storage.metadata.get();
+    if (!cJSON_GetArraySize(modes))
         return ESP_OK;
     cJSON *arguments = json::add_action(actions, "set_mode");
     if (!arguments)
@@ -208,7 +206,8 @@ const cluster_adapter run_mode_adapter = {
     .key = "rvc_run_mode",
     .cluster_id = kRunModeClusterId,
     .decode_attribute = decode_attribute<kRunModeClusterId>,
-    .encode_json = encode_json,
+    .describe_property = describe_property,
+    .describe_actions = describe_actions,
     .invoke_action = invoke_action<kRunModeClusterId>,
     .property = property,
 };
@@ -217,7 +216,8 @@ const cluster_adapter clean_mode_adapter = {
     .key = "rvc_clean_mode",
     .cluster_id = kCleanModeClusterId,
     .decode_attribute = decode_attribute<kCleanModeClusterId>,
-    .encode_json = encode_json,
+    .describe_property = describe_property,
+    .describe_actions = describe_actions,
     .invoke_action = invoke_action<kCleanModeClusterId>,
     .property = property,
 };

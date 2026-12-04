@@ -29,16 +29,11 @@ property_value property(const cluster_state &s, unsigned)
 {
     return boolean_property(s, "occupied");
 }
-esp_err_t encode_json(const data_model::cluster_state *storage, cJSON *properties, cJSON *)
-{
-    const auto v = property(*storage, 0);
-    return json::add_property(properties, v.name, "boolean",
-                              v.type == property_type::boolean ? cJSON_CreateBool(v.number != 0) : cJSON_CreateNull());
-}
+
 } // namespace
 const data_model::cluster_adapter adapter = {.key = "occupancy_sensing",
                                              .cluster_id = kClusterId,
                                              .decode_attribute = decode_attribute,
-                                             .encode_json = encode_json,
+                                             .describe_property = json::boolean_schema,
                                              .property = property};
 } // namespace data_model::clusters::occupancy_sensing

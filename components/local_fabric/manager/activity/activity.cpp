@@ -20,8 +20,10 @@ void device_activity_append(device_activity_t *activity, uint32_t device, uint16
     row.type = static_cast<uint8_t>(property.type);
     if (property.type == data_model::property_type::text)
         row.truncated = fabric_utf8_copy(row.value.text, sizeof(row.value.text), property.text);
-    else
+    else if (property.type == data_model::property_type::number)
         row.value.number = property.number;
+    else if (property.type == data_model::property_type::boolean)
+        row.value.boolean = property.boolean;
 }
 
 static void write_row(fabric_json_output_t *out, const device_activity_entry_t &e)
@@ -43,7 +45,7 @@ static void write_row(fabric_json_output_t *out, const device_activity_entry_t &
         fabric_json_string(out, e.value.text);
         break;
     case data_model::property_type::boolean:
-        fabric_json_raw(out, e.value.number ? "true" : "false");
+        fabric_json_raw(out, e.value.boolean ? "true" : "false");
         break;
     default:
         fabric_json_raw(out, "null");

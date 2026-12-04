@@ -20,6 +20,7 @@
 #include <sys/time.h>
 #include "../examples/demo/main/json_memory.h"
 #include "manager/manager.h"
+#include "manager/properties.h"
 #include "private/json.h"
 #include "private/lock_guard.h"
 #include "private/utf8.h"
@@ -49,7 +50,7 @@ void test_rvc_mode_tags()
            CHIP_NO_ERROR);
     assert(writer.Finalize() == CHIP_NO_ERROR);
     for (auto id : {0x54, 0x55}) {
-        const auto *adapter = data_model::find_cluster(id);
+        const auto *adapter = data_model::cluster_at(data_model::cluster_index(id));
         data_model::cluster_state state{};
         chip::TLV::TLVReader reader;
         reader.Init(bytes, writer.GetLengthWritten());
@@ -57,7 +58,7 @@ void test_rvc_mode_tags()
         assert(adapter->decode_attribute(0, reader, &state) == CHIP_NO_ERROR);
         cJSON *properties = cJSON_CreateObject(), *actions = cJSON_CreateObject();
         assert(properties && actions);
-        ESP_ERROR_CHECK(adapter->encode_json(&state, properties, actions));
+        ESP_ERROR_CHECK(data_model::json::encode_cluster(*adapter, state, properties, actions));
         const auto *choices = cJSON_GetObjectItem(cJSON_GetObjectItem(properties, "mode"), "enum");
         const auto *arguments = cJSON_GetObjectItem(cJSON_GetObjectItem(actions, "set_mode"), "arguments");
         assert(cJSON_Compare(choices, cJSON_GetObjectItem(cJSON_GetObjectItem(arguments, "mode"), "enum"), true));
@@ -85,10 +86,14 @@ void emit(fabric_manager *manager, uint32_t cluster, uint32_t attribute, bool li
     if (list) {
         chip::TLV::TLVType outer;
         assert(writer.StartContainer(chip::TLV::AnonymousTag(), chip::TLV::kTLVType_Array, outer) == CHIP_NO_ERROR);
-        assert(writer.Put(chip::TLV::AnonymousTag(), pressure) == CHIP_NO_ERROR);
-        assert(writer.Put(chip::TLV::AnonymousTag(), uint32_t(0x45)) == CHIP_NO_ERROR);
-        assert(writer.Put(chip::TLV::AnonymousTag(), uint32_t(0x402)) == CHIP_NO_ERROR);
-        assert(writer.Put(chip::TLV::AnonymousTag(), uint32_t(0x201)) == CHIP_NO_ERROR);
+        if (value == -1) { // An endpoint advertising only an unregistered server.
+            assert(writer.Put(chip::TLV::AnonymousTag(), uint32_t(0xffff1234)) == CHIP_NO_ERROR);
+        } else {
+            assert(writer.Put(chip::TLV::AnonymousTag(), pressure) == CHIP_NO_ERROR);
+            assert(writer.Put(chip::TLV::AnonymousTag(), uint32_t(0x45)) == CHIP_NO_ERROR);
+            assert(writer.Put(chip::TLV::AnonymousTag(), uint32_t(0x402)) == CHIP_NO_ERROR);
+            assert(writer.Put(chip::TLV::AnonymousTag(), uint32_t(0x201)) == CHIP_NO_ERROR);
+        }
         assert(writer.EndContainer(outer) == CHIP_NO_ERROR);
     } else if (cluster == 0x201 && attribute == 0x1c) {
         assert(writer.Put(chip::TLV::AnonymousTag(), uint8_t(value)) == CHIP_NO_ERROR);
@@ -103,6 +108,36 @@ void emit(fabric_manager *manager, uint32_t cluster, uint32_t attribute, bool li
     assert(reader.Next() == CHIP_NO_ERROR);
     core_attribute_report report = {{{node_id, endpoint_id}, cluster, attribute}, &reader, CHIP_NO_ERROR};
     data_model::attribute_reported(nullptr, &report, manager);
+}
+void report_list(fabric_manager &manager, uint32_t cluster, uint32_t attr, std::span<const uint32_t> ids)
+{
+    uint8_t bytes[256];
+    chip::TLV::TLVWriter writer;
+    writer.Init(bytes);
+    assert(chip::app::DataModel::Encode(writer, chip::TLV::AnonymousTag(),
+               chip::app::DataModel::List<const uint32_t>(ids.data(), ids.size())) == CHIP_NO_ERROR);
+    assert(writer.Finalize() == CHIP_NO_ERROR);
+    chip::TLV::TLVReader reader;
+    reader.Init(bytes, writer.GetLengthWritten());
+    assert(reader.Next() == CHIP_NO_ERROR);
+    core_attribute_report input = {{{node, endpoint}, cluster, attr}, &reader, CHIP_NO_ERROR};
+    data_model::attribute_reported(nullptr, &input, &manager);
+}
+void report_name(fabric_manager &manager, const char *name)
+{
+    using Tag = chip::app::Clusters::Descriptor::Structs::SemanticTagStruct::Type;
+    const Tag tags[] = {{.label = chip::MakeOptional(chip::app::DataModel::Nullable<chip::CharSpan>(
+                             chip::CharSpan::fromCharString(name)))}};
+    uint8_t bytes[80];
+    chip::TLV::TLVWriter writer;
+    writer.Init(bytes);
+    assert(chip::app::DataModel::Encode(writer, chip::TLV::AnonymousTag(), chip::app::DataModel::List(tags)) == CHIP_NO_ERROR);
+    assert(writer.Finalize() == CHIP_NO_ERROR);
+    chip::TLV::TLVReader reader;
+    reader.Init(bytes, writer.GetLengthWritten());
+    assert(reader.Next() == CHIP_NO_ERROR);
+    core_attribute_report input = {{{node, endpoint}, 0x001d, 4}, &reader, CHIP_NO_ERROR};
+    data_model::attribute_reported(nullptr, &input, &manager);
 }
 void update(fabric_manager *manager, int16_t value, bool initial = false, esp_err_t outcome = ESP_OK)
 {
@@ -127,6 +162,7 @@ void test_directory_reconciliation(fabric_manager *manager)
     data_model::report_begin(nullptr, retained, true, manager);
     emit(manager, 0x001d, 1, true, 0, endpoint, retained);
     emit(manager, pressure, 0, false, 1020, endpoint, retained);
+    emit(manager, 0x001d, 1, true, -1, endpoint + 1, retained);
     ESP_ERROR_CHECK(data_model::report_end(nullptr, retained, ESP_OK, manager));
     auto &set = manager->set;
     assert(set.device_count == 3 && set.devices[2].node_id == retained);
@@ -266,6 +302,24 @@ extern "C" void app_main()
 {
     demo_init_json_memory();
     test_rvc_mode_tags();
+    {
+        const auto *battery = data_model::cluster_at(data_model::cluster_index(0x2f));
+        data_model::cluster_state state{};
+        for (bool missing : {false, true, false}) {
+            uint8_t bytes[8];
+            chip::TLV::TLVWriter writer;
+            writer.Init(bytes);
+            assert((missing ? writer.PutNull(chip::TLV::AnonymousTag())
+                            : writer.Put(chip::TLV::AnonymousTag(), uint8_t{171})) == CHIP_NO_ERROR);
+            assert(writer.Finalize() == CHIP_NO_ERROR);
+            chip::TLV::TLVReader reader;
+            reader.Init(bytes, writer.GetLengthWritten());
+            assert(reader.Next() == CHIP_NO_ERROR && battery->decode_attribute(0x0c, reader, &state) == CHIP_NO_ERROR);
+            const auto v = battery->property(state, 0);
+            assert(missing ? v.type == data_model::property_type::unknown
+                           : v.type == data_model::property_type::number && v.number == 85.5);
+        }
+    }
     char label[4];
     assert(!fabric_utf8_copy(label, sizeof(label), "光") && !strcmp(label, "光"));
     assert(fabric_utf8_copy(label, sizeof(label), "a光") && !strcmp(label, "a"));
@@ -306,6 +360,57 @@ extern "C" void app_main()
         return v;
     };
     assert(value() == 1013);
+    // An empty, valid SupportedModes list still needs a JSON array. Fail its allocation after a good pressure reading.
+    for (bool initial : {false, true}) {
+        data_model::report_begin(nullptr, node, initial, &manager);
+        emit(&manager, pressure, 0, false, 900);
+        cJSON_Hooks fail_json = {.malloc_fn = [](size_t) -> void * { return nullptr; }, .free_fn = heap_caps_free};
+        cJSON_InitHooks(&fail_json);
+        report_list(manager, 0x54, 0, {});
+        demo_init_json_memory();
+        assert(data_model::report_end(nullptr, node, ESP_OK, &manager) != ESP_OK && value() == 1013);
+    }
+    constexpr unsigned cap = CONFIG_FABRIC_MANAGER_MAX_CLUSTERS_PER_ENDPOINT;
+    if (cap < data_model::cluster_count()) {
+        uint32_t ids[cap + 1];
+        for (unsigned i = 0; i <= cap; ++i) ids[i] = data_model::cluster_at(i)->cluster_id;
+        data_model::report_begin(nullptr, node, true, &manager);
+        report_list(manager, 0x1d, 1, ids); // No cluster readings are needed to exceed the limit.
+        assert(data_model::report_end(nullptr, node, ESP_OK, &manager) == ESP_ERR_INVALID_SIZE && value() == 1013);
+        ESP_LOGI("contract", "PASS: ServerList cap %u without cluster readings", cap);
+    }
+    // Mode and limits alone neither advertise nor authorize the cooling setpoint.
+    data_model::report_begin(nullptr, node, false, &manager);
+    emit(&manager, 0x201, 0x17, false, 1600);
+    emit(&manager, 0x201, 0x18, false, 3000);
+    ESP_ERROR_CHECK(data_model::report_end(nullptr, node, ESP_OK, &manager));
+    fabric_core stopped_core{};
+    manager.core = &stopped_core;
+    assert(fabric_manager_invoke_action(&manager, id, endpoint, "thermostat", "set_cooling_setpoint",
+               R"({"temperature_c":20})", nullptr, nullptr) == ESP_ERR_NOT_SUPPORTED);
+    manager.core = nullptr;
+    // Exact reads, device JSON and rules agree on one normalized temperature.
+    {
+        fabric_property_path_t temp = {.device = id, .endpoint = endpoint, .cluster = "thermostat", .property = "local_temperature_c"};
+        const fabric_property_path_t *input[] = {&temp};
+        cJSON *exact = nullptr, *scalar = nullptr;
+        ESP_ERROR_CHECK(fabric_manager_property(&manager, &temp, &exact));
+        ESP_ERROR_CHECK(manager_read_values(&manager, input, 1, &scalar, nullptr));
+        assert(cJSON_GetNumberValue(scalar) == 21.5 && cJSON_Compare(cJSON_GetObjectItem(exact, "value"), scalar, true));
+        cJSON_Delete(scalar);
+        char *doc = nullptr;
+        ESP_ERROR_CHECK(fabric_manager_get_device_json(&manager, id, &doc));
+        cJSON *detail = cJSON_Parse(doc);
+        fabric_manager_free_json(doc);
+        const cJSON *fields = detail;
+        for (auto key : {"endpoints", "1", "clusters", "thermostat", "properties"})
+            fields = cJSON_GetObjectItem(fields, key);
+        assert(cJSON_Compare(cJSON_GetObjectItem(fields, temp.property), exact, true));
+        cJSON_Delete(detail);
+        cJSON_Delete(exact);
+        const fabric_property_path_t missing = {id, endpoint, "thermostat", "cooling_setpoint_c"};
+        assert(fabric_manager_property(&manager, &missing, &exact) == ESP_ERR_NOT_FOUND && !exact);
+    }
     struct observed_t {
         unsigned views, calls;
         uint32_t devices;
@@ -318,11 +423,21 @@ extern "C" void app_main()
         o->devices |= mask;
     };
     ESP_ERROR_CHECK(fabric_manager_add_signal(&manager, signal, &observed));
-    update(&manager, 900, false, ESP_FAIL);
-    assert(!changes && value() == 1013);
+    auto named_report = [&](int16_t pressure_hpa, esp_err_t result) {
+        data_model::report_begin(nullptr, node, false, &manager);
+        emit(&manager, 0x001d, 1, false, 7); // A malformed ServerList is irrelevant outside discovery.
+        report_name(manager, "Entry");
+        report_name(manager, "Hall"); // Last valid TagList wins.
+        emit(&manager, pressure, 0, false, pressure_hpa);
+        assert(value() == 1013 && strcmp(manager.set.endpoints[0].name, "Hall"));
+        assert(data_model::report_end(nullptr, node, result, &manager) == result);
+    };
+    named_report(900, ESP_FAIL);
+    assert(!changes && value() == 1013 && strcmp(manager.set.endpoints[0].name, "Hall"));
     update(&manager, 1013);
     assert(!changes);
-    update(&manager, 998);
+    named_report(998, ESP_OK);
+    assert(observed.calls == 1 && !strcmp(manager.set.endpoints[0].name, "Hall"));
     assert(changes == (1u << (id % 32)) && value() == 998);
     assert(observed.views == (FABRIC_DEVICE_STATE | FABRIC_DEVICE_ACTIVITY));
     observed = {};
@@ -410,8 +525,8 @@ extern "C" void app_main()
         assert(!strcmp(cJSON_GetObjectItem(row, "cluster")->valuestring, "boolean_state"));
         assert(!strcmp(cJSON_GetObjectItem(row, "property")->valuestring, "state"));
         assert(cJSON_GetNumberValue(cJSON_GetObjectItem(row, "time")) == 0);
-        assert(cJSON_IsTrue(cJSON_GetObjectItem(row, "current")) ==
-               ((DEVICE_ACTIVITY_CAPACITY + 1 - direction) % 2 == 0));
+        const auto *current = cJSON_GetObjectItem(row, "current");
+        assert((DEVICE_ACTIVITY_CAPACITY + 1 - direction) % 2 == 0 ? cJSON_IsTrue(current) : cJSON_IsFalse(current));
         ++direction;
     }
     cJSON_Delete(rows);

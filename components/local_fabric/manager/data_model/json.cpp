@@ -51,7 +51,7 @@ json_owner numeric_argument(const char *type, double minimum, double maximum, co
 void write_cluster(fabric_json_output_t *out, const cluster &cl)
 {
     cJSON properties{.type = cJSON_Object}, actions{.type = cJSON_Object};
-    if (cl.adapter->encode_json(&cl.state, &properties, &actions) == ESP_OK) {
+    if (encode_cluster(*cl.adapter, cl.state, &properties, &actions) == ESP_OK) {
         fabric_json_raw(out, "{\"properties\":");
         fabric_json_value(out, &properties);
         fabric_json_raw(out, ",\"actions\":");
@@ -94,11 +94,11 @@ void write_endpoints(fabric_json_output_t *out, const device_set &set, const dev
     fabric_json_raw(out, "}");
 }
 
-enum class view { metadata, state, summary, detail };
+enum class view { metadata, state, detail };
 void write_device(fabric_json_output_t *out, const device_set &set, const device &d, view fields)
 {
     fabric_json_raw(out, "{");
-    if (fields == view::summary || fields == view::detail) {
+    if (fields == view::detail) {
         fabric_json_raw(out, "\"device_id\":");
         fabric_json_number(out, d.id);
         fabric_json_raw(out, ",");
@@ -115,26 +115,12 @@ void write_device(fabric_json_output_t *out, const device_set &set, const device
         if (fields != view::state)
             fabric_json_raw(out, ",");
         fabric_json_raw(out, d.online ? "\"online\":true" : "\"online\":false");
-        if (fields != view::summary)
-            write_endpoints(out, set, d);
+        write_endpoints(out, set, d);
     }
     fabric_json_raw(out, "}");
 }
 } // namespace
 
-char *list(const device_set &set, bool detailed)
-{
-    fabric_json_output_t out;
-    fabric_json_begin(&out, 32 + set.device_count * 100);
-    fabric_json_raw(&out, "{\"devices\":[");
-    for (size_t i = 0; out.data && i < set.device_count; ++i) {
-        if (i)
-            fabric_json_raw(&out, ",");
-        write_device(&out, set, set.devices[i], detailed ? view::detail : view::summary);
-    }
-    fabric_json_raw(&out, "]}");
-    return out.data;
-}
 char *devices(const device_set &set, fabric_device_view_t which)
 {
     const bool state = which == FABRIC_DEVICE_STATE;
@@ -144,6 +130,7 @@ char *devices(const device_set &set, fabric_device_view_t which)
     for (size_t i = 0; out.data && i < set.device_count; ++i) {
         if (i)
             fabric_json_raw(&out, ",");
+
         id_key(&out, set.devices[i].id);
         write_device(&out, set, set.devices[i], state ? view::state : view::metadata);
     }
@@ -160,38 +147,59 @@ char *detail(const device_set &set, const device &value)
     return out.data;
 }
 
-esp_err_t add_property(cJSON *properties, const char *key, const char *type, cJSON *value, const char *unit)
+cJSON *scalar(const property_value &value)
 {
-    json_owner owned_value(value);
-    json_owner property(cJSON_CreateObject());
-    if (!property || !add_owned(property.get(), "type", json_owner(cJSON_CreateStringReference(type))) ||
-        !add_owned(property.get(), "value", std::move(owned_value)) ||
-        (unit && !add_owned(property.get(), "unit", json_owner(cJSON_CreateStringReference(unit))))) {
-        return ESP_ERR_NO_MEM;
+    switch (value.type) {
+    case property_type::unknown: return cJSON_CreateNull();
+    case property_type::boolean: return cJSON_CreateBool(value.boolean);
+    case property_type::number: return cJSON_CreateNumber(value.number);
+    case property_type::text: return cJSON_CreateString(value.text);
     }
-    return add_owned(properties, key, std::move(property)) ? ESP_OK : ESP_ERR_NO_MEM;
+    return nullptr;
 }
 
-// Normalize once: the editor, rule evaluator and resource readers see the same grid.
-esp_err_t number_property(cJSON *properties, const char *key, cJSON *value, const char *unit, double min, double max,
-                          unsigned scale)
+cJSON *descriptor(const cluster_adapter &adapter, const cluster_state &state, unsigned index,
+                  const property_value &value, bool online)
 {
-    if (cJSON_IsNumber(value))
-        cJSON_SetNumberValue(value, std::round(value->valuedouble * scale) / scale);
-    esp_err_t err = add_property(properties, key, "number", value, unit);
-    if (err != ESP_OK)
-        return err;
-    cJSON *p = cJSON_GetObjectItemCaseSensitive(properties, key);
-    return add_owned(p, "min", json_owner(cJSON_CreateNumber(min))) &&
-            add_owned(p, "max", json_owner(cJSON_CreateNumber(max))) &&
-            add_owned(p, "step", json_owner(cJSON_CreateNumber(1.0 / scale)))
-        ? ESP_OK
-        : ESP_ERR_NO_MEM;
+    json_owner p(cJSON_CreateObject());
+    if (!p || adapter.describe_property(state, index, value, p.get()) != ESP_OK ||
+        !add_owned(p.get(), "value", json_owner(online ? scalar(value) : cJSON_CreateNull())) ||
+        (value.unit && !add_owned(p.get(), "unit", json_owner(cJSON_CreateStringReference(value.unit)))))
+        return nullptr;
+    return p.release();
 }
-esp_err_t set_enum_choices(cJSON *properties, const char *key, cJSON *choices)
+
+esp_err_t encode_cluster(const cluster_adapter &adapter, const cluster_state &state, cJSON *properties, cJSON *actions)
 {
-    return add_owned(cJSON_GetObjectItemCaseSensitive(properties, key), "enum", json_owner(choices)) ? ESP_OK
-                                                                                                     : ESP_ERR_NO_MEM;
+    for (unsigned i = 0; i < adapter.property_count; ++i) {
+        const auto v = adapter.property(state, i);
+        if (!v.name) continue; // Unsupported capability, not an unknown reading.
+        if (!add_owned(properties, v.name, json_owner(descriptor(adapter, state, i, v, true))))
+            return ESP_ERR_NO_MEM;
+    }
+    return adapter.describe_actions ? adapter.describe_actions(state, actions) : ESP_OK;
+}
+
+esp_err_t boolean_schema(const cluster_state &, unsigned, const property_value &, cJSON *out)
+{
+    return add_owned(out, "type", json_owner(cJSON_CreateStringReference("boolean"))) ? ESP_OK : ESP_ERR_NO_MEM;
+}
+
+esp_err_t numeric_schema(cJSON *out, double min, double max, double step)
+{
+    return add_owned(out, "type", json_owner(cJSON_CreateStringReference("number"))) &&
+            add_owned(out, "min", json_owner(cJSON_CreateNumber(min))) &&
+            add_owned(out, "max", json_owner(cJSON_CreateNumber(max))) &&
+            add_owned(out, "step", json_owner(cJSON_CreateNumber(step))) ? ESP_OK : ESP_ERR_NO_MEM;
+}
+
+esp_err_t enum_schema(cJSON *out)
+{
+    return add_owned(out, "type", json_owner(cJSON_CreateStringReference("enum"))) ? ESP_OK : ESP_ERR_NO_MEM;
+}
+esp_err_t set_enum_choices(cJSON *descriptor, cJSON *choices)
+{
+    return add_owned(descriptor, "enum", json_owner(choices)) ? ESP_OK : ESP_ERR_NO_MEM;
 }
 
 cJSON *add_action(cJSON *actions, const char *key)

@@ -18,11 +18,14 @@ constexpr uint32_t kAggregatorDeviceType = UINT32_C(0x000e);
 
 bool has_device_type(const data_model::report &report, uint16_t endpoint_id, uint32_t device_type)
 {
-    for (size_t index = 0; index < report.descriptor->device_type_count; ++index) {
-        const auto &record = report.descriptor->device_types[index];
-        if (record.endpoint_id == endpoint_id && record.device_type == device_type) {
-            return true;
-        }
+    for (size_t i = 0; i < report.endpoint_count; ++i) {
+        if (report.endpoint_ids[i] != endpoint_id)
+            continue;
+        const auto &endpoint = report.descriptor->endpoints[i];
+        for (unsigned j = 0; j < endpoint.device_type_count; ++j)
+            if (endpoint.device_types[j] == device_type)
+                return true;
+        break;
     }
     return false;
 }
@@ -187,12 +190,13 @@ esp_err_t data_model::topology::resolve(const data_model::report &report, data_m
     size_t group_count = 0;
     for (size_t endpoint_index = 0; endpoint_index < report.endpoint_count; ++endpoint_index) {
         const auto &endpoint = report.descriptor->endpoints[endpoint_index];
+        const uint16_t id = report.endpoint_ids[endpoint_index];
         endpoint_roots[endpoint_index] = 0;
-        if (endpoint.endpoint_id == 0 || endpoint.cluster_mask == 0 || is_container(report, endpoint.endpoint_id)) {
+        if (endpoint.cluster_mask == 0 || is_container(report, id)) {
             continue;
         }
         uint16_t root = 0;
-        if (!resolve_root(report, endpoint.endpoint_id, &root) || is_container(report, root)) {
+        if (!resolve_root(report, id, &root) || is_container(report, root)) {
             continue;
         }
         endpoint_roots[endpoint_index] = root;
@@ -209,7 +213,7 @@ esp_err_t data_model::topology::resolve(const data_model::report &report, data_m
             group_index = group_count++;
             update_type(groups[group_index], type_for_endpoint(report, root));
         }
-        update_type(groups[group_index], type_for_endpoint(report, endpoint.endpoint_id));
+        update_type(groups[group_index], type_for_endpoint(report, id));
     }
     *out_group_count = group_count;
     return ESP_OK;

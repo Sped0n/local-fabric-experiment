@@ -188,24 +188,14 @@ struct property_copy {
 };
 esp_err_t encode_property(const property_copy &copy, const char *key, cJSON **out)
 {
-    cJSON props{};
-    props.type = cJSON_Object;
-    esp_err_t err = copy.adapter->encode_json(&copy.state, &props, nullptr);
-    if (err == ESP_OK) {
-        *out = cJSON_DetachItemFromObjectCaseSensitive(&props, key);
-        if (!*out)
-            err = ESP_ERR_NOT_FOUND;
-        else if (!copy.online) {
-            cJSON_DeleteItemFromObjectCaseSensitive(*out, "value");
-            if (!cJSON_AddNullToObject(*out, "value")) {
-                cJSON_Delete(*out);
-                *out = nullptr;
-                err = ESP_ERR_NO_MEM;
-            }
+    for (unsigned i = 0; i < copy.adapter->property_count; ++i) {
+        const auto v = copy.adapter->property(copy.state, i);
+        if (v.name && !strcmp(v.name, key)) {
+            *out = data_model::json::descriptor(*copy.adapter, copy.state, i, v, copy.online);
+            return *out ? ESP_OK : ESP_ERR_NO_MEM;
         }
     }
-    cJSON_Delete(props.child);
-    return err;
+    return ESP_ERR_NOT_FOUND;
 }
 // Caller holds state_mutex. Encode after releasing it; shared metadata is pinned by the copy.
 void copy_property(fabric_manager_handle_t m, const fabric_property_path_t &path, property_copy &copy,
@@ -244,9 +234,7 @@ esp_err_t manager_read_values(fabric_manager_handle_t m, const fabric_property_p
             const auto v = copy.adapter->property(copy.state, j);
             if (!v.name || strcmp(v.name, paths[i]->property) || v.type == data_model::property_type::unknown)
                 continue;
-            out[i] = v.type == data_model::property_type::text ? cJSON_CreateString(v.text)
-                : v.type == data_model::property_type::boolean ? cJSON_CreateBool(v.number != 0)
-                                                               : cJSON_CreateNumber(v.number);
+            out[i] = data_model::json::scalar(v);
             if (!out[i]) {
                 for (size_t k = 0; k < i; ++k) {
                     cJSON_Delete(out[k]);
@@ -271,7 +259,7 @@ esp_err_t fabric_manager_property(fabric_manager_handle_t m, const fabric_proper
     }
     return copy.adapter ? encode_property(copy, p->property, out) : ESP_ERR_NOT_FOUND;
 }
-static esp_err_t full_state_json(fabric_manager_handle_t manager, bool detailed, char **out)
+static esp_err_t full_state_json(fabric_manager_handle_t manager, char **out)
 {
     // Keep one report-consistent view; topology and immutable adapter metadata can outlive the lock.
     data_model::device_set snapshot{};
@@ -283,7 +271,7 @@ static esp_err_t full_state_json(fabric_manager_handle_t manager, bool detailed,
     *out = nullptr;
     if (err != ESP_OK)
         return err;
-    *out = detailed ? data_model::json::list(snapshot, true) : data_model::json::devices(snapshot, FABRIC_DEVICE_STATE);
+    *out = data_model::json::devices(snapshot, FABRIC_DEVICE_STATE);
     data_model::model::free(&snapshot);
     return *out ? ESP_OK : ESP_ERR_NO_MEM;
 }
@@ -293,26 +281,10 @@ esp_err_t fabric_manager_devices_json(fabric_manager_handle_t manager, fabric_de
     if (!manager || !out || (view != FABRIC_DEVICE_METADATA && view != FABRIC_DEVICE_STATE))
         return ESP_ERR_INVALID_ARG;
     if (view == FABRIC_DEVICE_STATE)
-        return full_state_json(manager, false, out);
+        return full_state_json(manager, out);
     fabric::lock_guard lock(manager->state_mutex);
     *out = data_model::json::devices(manager->set, view);
     return *out ? ESP_OK : ESP_ERR_NO_MEM;
-}
-esp_err_t fabric_manager_snapshot_json(fabric_manager_handle_t manager, char **out)
-{
-    if (!manager || !out)
-        return ESP_ERR_INVALID_ARG;
-    return full_state_json(manager, true, out);
-}
-esp_err_t fabric_manager_list_devices_json(fabric_manager_handle_t manager, char **out_json)
-{
-    ESP_RETURN_ON_FALSE(manager && out_json, ESP_ERR_INVALID_ARG, kTag, "invalid list output");
-    *out_json = nullptr;
-    {
-        fabric::lock_guard lock(manager->state_mutex);
-        *out_json = data_model::json::list(manager->set);
-    }
-    return *out_json ? ESP_OK : ESP_ERR_NO_MEM;
 }
 
 esp_err_t fabric_manager_get_device_json(fabric_manager_handle_t manager, fabric_manager_device_id_t device_id,

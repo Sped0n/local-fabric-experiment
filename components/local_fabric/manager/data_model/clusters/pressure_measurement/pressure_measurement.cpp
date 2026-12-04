@@ -34,13 +34,10 @@ property_value property(const cluster_state &storage, unsigned)
             .type = m.known ? property_type::number : property_type::unknown,
             .number = double(m.hectopascals)};
 }
-esp_err_t encode(const cluster_state *storage, cJSON *properties, cJSON *)
+esp_err_t describe_property(const cluster_state &, unsigned, const property_value &, cJSON *out)
 {
-    const auto v = property(*storage, 0);
-    return json::number_property(properties, v.name,
-                                 v.type == property_type::number ? cJSON_CreateNumber(v.number) : cJSON_CreateNull(),
-                                 v.unit, -32767, 32767, 1);
+    return json::numeric_schema(out, -32767, 32767);
 }
 } // namespace
-const cluster_adapter adapter = {"pressure_measurement", 0x0403, decode, encode, nullptr, property};
+const cluster_adapter adapter = {"pressure_measurement", 0x0403, decode, describe_property, nullptr, nullptr, property};
 } // namespace data_model::clusters::pressure_measurement

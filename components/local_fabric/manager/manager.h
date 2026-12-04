@@ -55,7 +55,7 @@ unsigned record_changes(device_activity_t *history, uint32_t device, uint16_t en
 namespace json {
 
 char *devices(const device_set &set, fabric_device_view_t view);
-char *list(const device_set &set, bool detailed = false);
+
 char *detail(const device_set &set, const device &value);
 
 } // namespace json

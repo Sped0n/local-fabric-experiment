@@ -34,15 +34,8 @@ property_value property(const cluster_state &s, unsigned)
 {
     return boolean_property(s, "on");
 }
-esp_err_t encode_json(const data_model::cluster_state *storage, cJSON *properties, cJSON *actions)
+esp_err_t describe_actions(const cluster_state &, cJSON *actions)
 {
-    const auto v = property(*storage, 0);
-    ESP_RETURN_ON_ERROR(
-        json::add_property(properties, v.name, "boolean",
-                           v.type == property_type::boolean ? cJSON_CreateBool(v.number != 0) : cJSON_CreateNull()),
-        "on_off", "encode property");
-    if (!actions)
-        return ESP_OK;
     cJSON *arguments = json::add_action(actions, "set");
     if (!arguments)
         return ESP_ERR_NO_MEM;
@@ -75,7 +68,8 @@ const data_model::cluster_adapter adapter = {
     .key = "on_off",
     .cluster_id = kClusterId,
     .decode_attribute = decode_attribute,
-    .encode_json = encode_json,
+    .describe_property = json::boolean_schema,
+    .describe_actions = describe_actions,
     .invoke_action = invoke_action,
     .property = property,
 };

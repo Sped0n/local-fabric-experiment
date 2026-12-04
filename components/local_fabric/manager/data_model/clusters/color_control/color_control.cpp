@@ -404,19 +404,16 @@ property_value property(const cluster_state &storage, unsigned i)
             .action_min = double(low),
             .action_max = double(high)};
 }
-esp_err_t encode_json(const cluster_state *storage, cJSON *properties, cJSON *actions)
+esp_err_t describe_property(const cluster_state &, unsigned, const property_value &v, cJSON *out)
+{
+    return json::numeric_schema(out, v.action_min, v.action_max);
+}
+esp_err_t describe_actions(const cluster_state &storage, cJSON *actions)
 {
     cJSON *args = nullptr;
     for (unsigned i = 0; i < 3; i++) {
-        auto v = property(*storage, i);
+        auto v = property(storage, i);
         if (!v.name)
-            continue;
-        ESP_RETURN_ON_ERROR(
-            json::number_property(properties, v.name,
-                                  v.type == property_type::number ? cJSON_CreateNumber(v.number) : cJSON_CreateNull(),
-                                  v.unit, v.action_min, v.action_max),
-            "color_control", "encode property");
-        if (!actions)
             continue;
         if (i != 1)
             args = json::add_action(actions, i == 0 ? "set_color" : "set_color_temperature");
@@ -448,7 +445,8 @@ const data_model::cluster_adapter adapter = {
     .key = "color_control",
     .cluster_id = kClusterId,
     .decode_attribute = decode_attribute,
-    .encode_json = encode_json,
+    .describe_property = describe_property,
+    .describe_actions = describe_actions,
     .invoke_action = invoke_action,
     .property = property,
     .property_count = 3,

@@ -62,15 +62,6 @@ esp_err_t fabric_manager_activity_json(fabric_manager_handle_t manager, char **o
 /** Allocate one aggregate {"devices":{"<id>":{...}}}. Metadata contains type/name/room; state contains
  * online/endpoints. */
 esp_err_t fabric_manager_devices_json(fabric_manager_handle_t manager, fabric_device_view_t view, char **out);
-/** Allocate a coherent snapshot of all devices including endpoints. */
-esp_err_t fabric_manager_snapshot_json(fabric_manager_handle_t manager, char **out);
-/**
- * Allocates the authoritative device-summary document.
- *
- * The result has shape `{ "devices": [...] }` and must be released with
- * `fabric_manager_free_json()`.
- */
-esp_err_t fabric_manager_list_devices_json(fabric_manager_handle_t manager, char **out_json);
 
 /**
  * Allocates one endpoint/cluster device-detail document.
