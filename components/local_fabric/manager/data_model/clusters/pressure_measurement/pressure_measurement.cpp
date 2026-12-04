@@ -13,8 +13,9 @@ struct measurement {
 };
 CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader, cluster_state *storage)
 {
-    if (attribute_id != 0)
+    if (attribute_id != 0) {
         return CHIP_ERROR_NOT_FOUND;
+    }
     chip::app::DataModel::Nullable<int16_t> value;
     ReturnErrorOnFailure(chip::app::DataModel::Decode(reader, value));
     measurement m = {};

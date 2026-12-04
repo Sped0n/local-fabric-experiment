@@ -7,8 +7,12 @@ export function request(method, params = {}, id, token) {
     "MCP-Protocol-Version": version,
     "Mcp-Method": method,
   };
-  if (method === "tools/call") headers["Mcp-Name"] = params.name;
-  if (method === "resources/read") headers["Mcp-Name"] = params.uri;
+  if (method === "tools/call") {
+    headers["Mcp-Name"] = params.name;
+  }
+  if (method === "resources/read") {
+    headers["Mcp-Name"] = params.uri;
+  }
   const body = {
     jsonrpc: "2.0",
     id,
@@ -35,16 +39,23 @@ export function createClient(token, base = "") {
       cache: "no-store",
       signal,
     });
-    if (!res.ok) throw Error(res.status + " " + (await res.text()));
+    if (!res.ok) {
+      throw Error(res.status + " " + (await res.text()));
+    }
     return res;
   }
   async function rpc(method, params) {
     const id = ++sequence;
     const msg = await (await send(method, params, id)).json();
-    if (msg.id !== id) throw Error("MCP response ID mismatch");
-    if (msg.error) throw Error(msg.error.message);
-    if (msg.result?.resultType !== "complete")
+    if (msg.id !== id) {
+      throw Error("MCP response ID mismatch");
+    }
+    if (msg.error) {
+      throw Error(msg.error.message);
+    }
+    if (msg.result?.resultType !== "complete") {
       throw Error("Expected complete result");
+    }
     return msg.result;
   }
   async function read(uri) {
@@ -53,7 +64,9 @@ export function createClient(token, base = "") {
   }
   async function call(name, args) {
     const r = await rpc("tools/call", { name, arguments: args });
-    if (r.isError) throw Error(r.content[0].text);
+    if (r.isError) {
+      throw Error(r.content[0].text);
+    }
     return r.content[0].text;
   }
   async function* watch(uris, signal) {
@@ -70,30 +83,39 @@ export function createClient(token, base = "") {
     try {
       for (;;) {
         const { value, done } = await reader.read();
-        if (done) return;
+        if (done) {
+          return;
+        }
         rest += value;
         let end;
         while ((end = rest.indexOf("\n\n")) !== -1) {
           const frame = rest.slice(0, end);
           rest = rest.slice(end + 2);
           const line = frame.split("\n").find((s) => s.startsWith("data: "));
-          if (!line) continue;
+          if (!line) {
+            continue;
+          }
           const msg = JSON.parse(line.slice(6));
-          if (msg.id === id && msg.result?.resultType === "complete") return;
+          if (msg.id === id && msg.result?.resultType === "complete") {
+            return;
+          }
           if (
             msg.params?._meta?.["io.modelcontextprotocol/subscriptionId"] !== id
-          )
+          ) {
             throw Error("Subscription ID mismatch");
+          }
           if (!acknowledged) {
-            if (msg.method !== "notifications/subscriptions/acknowledged")
+            if (msg.method !== "notifications/subscriptions/acknowledged") {
               throw Error("Expected subscription acknowledgment");
+            }
             acknowledged = true;
             yield {
               initial: true,
               uris: msg.params.notifications.resourceSubscriptions ?? [],
             };
-          } else if (msg.method === "notifications/resources/updated")
+          } else if (msg.method === "notifications/resources/updated") {
             yield { initial: false, uris: [msg.params.uri] };
+          }
         }
       }
     } finally {

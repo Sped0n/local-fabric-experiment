@@ -5,7 +5,9 @@ export function deviceCommands(id) {
   const [sending, setSending] = createSignal(false),
     [error, setError] = createSignal("");
   async function send(ep, cluster, action, args) {
-    if (sending()) return;
+    if (sending()) {
+      return;
+    }
     setSending(true);
     setError("");
     try {

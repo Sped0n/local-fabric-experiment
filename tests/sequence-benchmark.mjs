@@ -13,7 +13,7 @@ const writer = ruleClient(client),
   ids = [];
 const start = Date.now();
 try {
-  for (let i = 0; i < 32; i++)
+  for (let i = 0; i < 32; i++) {
     ids.push(
       await writer.create({
         title: "bench-sequence-" + i,
@@ -22,6 +22,7 @@ try {
         source: `local minute=event.current.clock.minute; automation.delay(3); automation.delay(1+(minute+${i})%32)`,
       }),
     );
+  }
   let last = 0,
     batches = 0;
   while (batches < 3 && Date.now() - start < 260000) {

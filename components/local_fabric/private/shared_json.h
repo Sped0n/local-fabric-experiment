@@ -71,8 +71,9 @@ private:
 
     void release()
     {
-        if (!value_)
+        if (!value_) {
             return;
+        }
         portENTER_CRITICAL(&lock_);
         bool last = --value_->references == 0;
         portEXIT_CRITICAL(&lock_);

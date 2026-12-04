@@ -7,15 +7,22 @@ export function SetpointControl(p) {
 
   function submit(e) {
     e.preventDefault();
-    if (p.disabled) return;
+    if (p.disabled) {
+      return;
+    }
     const target = input.valueAsNumber;
     e.currentTarget.reset();
-    if (target !== p.value) p.onCommit(target);
+    if (target !== p.value) {
+      p.onCommit(target);
+    }
   }
 
   function nudge(up) {
-    if (up) input.stepUp();
-    else input.stepDown();
+    if (up) {
+      input.stepUp();
+    } else {
+      input.stepDown();
+    }
     input.form.requestSubmit();
   }
 
@@ -46,7 +53,9 @@ export function SetpointControl(p) {
         defaultValue={p.value ?? ""}
         onInput={() => setDraft(input.valueAsNumber)}
         onKeyDown={(e) => {
-          if (e.key === "Escape") input.form.reset();
+          if (e.key === "Escape") {
+            input.form.reset();
+          }
         }}
       />
       <span>°C</span>

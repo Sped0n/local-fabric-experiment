@@ -4,15 +4,19 @@ import { ruleClient } from "./rule-client.mjs";
 import assert from "node:assert/strict";
 import { createClient } from "../components/http_server/web/mcp.js";
 const { FABRIC_URL: url, FABRIC_TOKEN: token } = process.env;
-if (!url || !token) throw Error("Set FABRIC_URL and FABRIC_TOKEN");
+if (!url || !token) {
+  throw Error("Set FABRIC_URL and FABRIC_TOKEN");
+}
 const m = createClient(token, url),
   rows = () => m.read("fabric://automation/rules"),
   wait = (ms) => new Promise((r) => setTimeout(r, ms)),
   prefix = "minute-bench-";
 async function clean() {
-  for (const r of await rows())
-    if (r.title?.startsWith(prefix))
+  for (const r of await rows()) {
+    if (r.title?.startsWith(prefix)) {
       await m.call("rule.remove", { rule_id: r.rule_id, revision: r.revision });
+    }
+  }
 }
 if (process.argv[2] === "clean") {
   await clean();
@@ -43,7 +47,7 @@ local p,c=event.previous,event.current
 if ready(c) and not ready(p) then return 'edge:' .. c.clock.minute end
 return c.clock.weekday .. ':' .. c.clock.hour .. ':' .. c.clock.minute`;
 const phase = async (count, samples) => {
-  while (ids.length < count)
+  while (ids.length < count) {
     ids.push(
       await writer.create({
         enabled: true,
@@ -52,6 +56,7 @@ const phase = async (count, samples) => {
         source,
       }),
     );
+  }
   let last,
     seen = 0;
   const until = Date.now() + (samples + 1) * 65000;
@@ -63,8 +68,9 @@ const phase = async (count, samples) => {
       new Set(rs.map((r) => r.rule_id)).size !== count ||
       !rs.every((r) => r.reason === rs[0].reason) ||
       rs[0].reason === last
-    )
+    ) {
       continue;
+    }
     last = rs[0].reason;
     seen++;
     console.log(`${count} rules: tick ${seen} at ${last}`);

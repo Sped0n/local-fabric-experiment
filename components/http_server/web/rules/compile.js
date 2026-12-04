@@ -12,8 +12,12 @@ const fail = (msg) => {
   throw Error(msg);
 };
 function sameSource(a, b) {
-  if (a.weather || b.weather) return a.weather === b.weather;
-  if (a.clock || b.clock) return a.clock === b.clock;
+  if (a.weather || b.weather) {
+    return a.weather === b.weather;
+  }
+  if (a.clock || b.clock) {
+    return a.clock === b.clock;
+  }
   return (
     a.device === b.device &&
     a.endpoint === b.endpoint &&
@@ -29,8 +33,9 @@ function clockTest(c) {
       !c.weekdays.length ||
       c.weekdays.some((d) => !Number.isInteger(d) || d < 1 || d > 7) ||
       new Set(c.weekdays).size !== c.weekdays.length
-    )
+    ) {
       fail("Invalid weekdays");
+    }
     tests.push(
       "(" + c.weekdays.map((d) => "v.weekday == " + d).join(" or ") + ")",
     );
@@ -43,8 +48,9 @@ function clockTest(c) {
       c.at >= 1440 ||
       c.start !== undefined ||
       c.end !== undefined
-    )
+    ) {
       fail("Invalid clock time");
+    }
     tests.push(minute + " == " + c.at);
   } else if (c.start !== undefined || c.end !== undefined) {
     if (
@@ -53,8 +59,9 @@ function clockTest(c) {
       c.start < 0 ||
       c.start >= c.end ||
       c.end > 1440
-    )
+    ) {
       fail("Invalid clock window");
+    }
     tests.push(minute + " >= " + c.start, minute + " < " + c.end);
   }
   return tests.join(" and ");
@@ -62,7 +69,9 @@ function clockTest(c) {
 const inEnum = (v, choices) =>
   !choices?.length || choices.some((x) => (x?.value ?? x) === v);
 function validValue(v, s) {
-  if (s.type !== "enum" && !inEnum(v, s.enum)) return false;
+  if (s.type !== "enum" && !inEnum(v, s.enum)) {
+    return false;
+  }
   switch (s.type) {
     case "boolean":
       return typeof v === "boolean";
@@ -87,12 +96,16 @@ function validValue(v, s) {
   }
 }
 function test(p, properties) {
-  if (p.clock === "minute") return clockTest(p);
+  if (p.clock === "minute") {
+    return clockTest(p);
+  }
   const prop = properties.find((x) => sameSource(x, p))?.meta;
-  if (!prop || p.type !== prop.type)
+  if (!prop || p.type !== prop.type) {
     fail("Unknown or changed property: " + p.property);
-  if (p.type === "boolean" && ["true", "false"].includes(p.op))
+  }
+  if (p.type === "boolean" && ["true", "false"].includes(p.op)) {
     return "v == " + p.op;
+  }
   if (
     p.type === "boolean" ||
     ![
@@ -101,16 +114,18 @@ function test(p, properties) {
       ...(p.type === "number" ? ["<", "<=", ">", ">="] : []),
     ].includes(p.op) ||
     !validValue(p.value, prop)
-  )
+  ) {
     fail("Invalid comparison for " + p.property);
+  }
   return (
     "v ~= nil and v " + (p.op === "!=" ? "~=" : p.op) + " " + literal(p.value)
   );
 }
 function step(s, actions) {
   if (s.delay_s !== undefined) {
-    if (!Number.isInteger(s.delay_s) || s.delay_s < 1 || s.delay_s > 86400)
+    if (!Number.isInteger(s.delay_s) || s.delay_s < 1 || s.delay_s > 86400) {
       fail("Delay must be 1–86400 seconds");
+    }
     return "automation.delay(" + s.delay_s + ")";
   }
   const hook = typeof s.hook === "string";
@@ -123,7 +138,9 @@ function step(s, actions) {
         x.cluster === s.cluster &&
         x.name === s.name,
   );
-  if (!a) fail("Unknown action: " + (s.hook ?? s.name));
+  if (!a) {
+    fail("Unknown action: " + (s.hook ?? s.name));
+  }
   const specs = Object.entries(a.meta.arguments ?? {}),
     args = s.arguments ?? {};
   if (
@@ -136,8 +153,9 @@ function step(s, actions) {
           spec.type === "string" &&
           new TextEncoder().encode(args[k]).length > 512),
     )
-  )
+  ) {
     fail("Invalid arguments for " + (s.hook ?? s.name));
+  }
   const table =
     "{" +
     specs.map(([k]) => "[" + quote(k) + "]=" + literal(args[k])).join(",") +
@@ -151,23 +169,30 @@ function step(s, actions) {
         ")";
 }
 function source(p) {
-  if (p.clock) return { clock: p.clock };
-  if (p.weather) return { weather: p.weather };
+  if (p.clock) {
+    return { clock: p.clock };
+  }
+  if (p.weather) {
+    return { weather: p.weather };
+  }
   const { device, endpoint, cluster, property } = p;
   return { device, endpoint, cluster, property };
 }
 function compileVisual(rule, editor, properties, actions) {
   const { triggers, conditions = [], otherwise = [] } = editor;
-  if (!Array.isArray(triggers) || !triggers.length || triggers.length > 4)
+  if (!Array.isArray(triggers) || !triggers.length || triggers.length > 4) {
     fail("Select 1–4 triggers");
-  if (conditions.length > 4 || otherwise.length > 8)
+  }
+  if (conditions.length > 4 || otherwise.length > 8) {
     fail("Too many conditions or actions");
+  }
   const watches = [],
     lines = ["local c,p=event.current,event.previous"],
     matches = [];
   for (const [i, t] of triggers.entries()) {
-    if (t.clock !== "minute" && !properties.some((x) => sameSource(t, x)))
+    if (t.clock !== "minute" && !properties.some((x) => sameSource(t, x))) {
       fail("Unknown trigger source");
+    }
     let watch = watches.find((w) => sameSource(w, t));
     if (!watch) {
       watch = { ...source(t), name: "t" + (watches.length + 1) };
@@ -192,8 +217,11 @@ function compileVisual(rule, editor, properties, actions) {
   rule.independent = true;
   const any = editor.conditionMode === "any";
   const unavailable = 'return automation.skip("Condition unavailable")';
-  if (any) lines.push("local pass,missing=false,false", "repeat");
-  else if (otherwise.length) lines.push("local pass=true");
+  if (any) {
+    lines.push("local pass,missing=false,false", "repeat");
+  } else if (otherwise.length) {
+    lines.push("local pass=true");
+  }
   for (const p of conditions) {
     const w = watches.find((t) => sameSource(t, p));
     const read = w
@@ -218,8 +246,9 @@ function compileVisual(rule, editor, properties, actions) {
       continue;
     }
     lines.push("if v==nil then " + unavailable + " end");
-    if (otherwise.length) lines.push("pass=pass and (" + predicate + ")");
-    else
+    if (otherwise.length) {
+      lines.push("pass=pass and (" + predicate + ")");
+    } else {
       lines.push(
         "if not (" +
           predicate +
@@ -232,30 +261,41 @@ function compileVisual(rule, editor, properties, actions) {
           ) +
           ",v) end",
       );
+    }
   }
   if (any) {
     // A match breaks out before the missing-value check. Only all-known misses can run Otherwise.
     lines.push("if missing then " + unavailable + " end", "until true");
-    if (!otherwise.length)
+    if (!otherwise.length) {
       lines.push(
         'if not pass then return automation.skip("No condition matched") end',
       );
+    }
   }
   const steps = list(editor.action);
-  if (!editor.action || !steps.length || steps.length > 8)
+  if (!editor.action || !steps.length || steps.length > 8) {
     fail("Select 1–8 actions");
-  if (otherwise.length) lines.push("if pass then");
+  }
+  if (otherwise.length) {
+    lines.push("if pass then");
+  }
   lines.push(...steps.map((s) => step(s, actions)));
   if (otherwise.length) {
-    if (!conditions.length) fail("Otherwise needs a condition");
+    if (!conditions.length) {
+      fail("Otherwise needs a condition");
+    }
     lines.push("else", ...otherwise.map((s) => step(s, actions)), "end");
   }
   return lines.join("\n");
 }
 // Older saved visual steps used `native` for the registered hook name.
 export function restoreSteps(steps) {
-  if (Array.isArray(steps)) return steps.map(restoreSteps);
-  if (!steps?.native) return steps;
+  if (Array.isArray(steps)) {
+    return steps.map(restoreSteps);
+  }
+  if (!steps?.native) {
+    return steps;
+  }
   const { native, ...step } = steps;
   return { ...step, hook: native };
 }
@@ -264,20 +304,29 @@ export function savedRule(draft, properties, actions) {
   if (draft.mode === "raw") {
     rule.when = draft.when;
     rule.source = draft.source;
-    if (draft.independent || [draft.when].flat().some((w) => w?.weather))
+    if (draft.independent || [draft.when].flat().some((w) => w?.weather)) {
       rule.independent = true;
+    }
   } else {
     const editor = { triggers: draft.triggers, action: draft.action };
     const mode = draft.conditionMode ?? "all";
-    if (mode !== "all" && mode !== "any") fail("Unknown condition mode");
-    if (draft.conditions?.length) editor.conditions = draft.conditions;
-    if (draft.conditions?.length > 1 && mode === "any")
+    if (mode !== "all" && mode !== "any") {
+      fail("Unknown condition mode");
+    }
+    if (draft.conditions?.length) {
+      editor.conditions = draft.conditions;
+    }
+    if (draft.conditions?.length > 1 && mode === "any") {
       editor.conditionMode = mode;
-    if (draft.otherwise?.length) editor.otherwise = draft.otherwise;
+    }
+    if (draft.otherwise?.length) {
+      editor.otherwise = draft.otherwise;
+    }
     rule.source = compileVisual(rule, editor, properties, actions);
     rule.editor = editor;
   }
-  if (new TextEncoder().encode(JSON.stringify(rule)).length > 3072)
+  if (new TextEncoder().encode(JSON.stringify(rule)).length > 3072) {
     fail("Rule exceeds 3072 bytes");
+  }
   return rule;
 }

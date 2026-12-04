@@ -56,19 +56,22 @@ esp_err_t automation_trace_json(const automation_trace_ring_t *h, uint32_t id, c
         const automation_trace_record_t *r =
             &h->finished[ring_newest_index(&h->ring, CONFIG_FABRIC_AUTOMATION_RUN_HISTORY_CAPACITY, i)];
         if (id) {
-            if (r->id != id)
+            if (r->id != id) {
                 continue;
+            }
             fabric_json_begin(&json, 256);
             record_json(&json, r);
             *out = json.data;
             return *out ? ESP_OK : ESP_ERR_NO_MEM;
         }
-        if (i)
+        if (i) {
             fabric_json_raw(&json, ",");
+        }
         record_json(&json, r);
     }
-    if (id)
+    if (id) {
         return ESP_ERR_NOT_FOUND;
+    }
     fabric_json_raw(&json, "]}");
     *out = json.data;
     return *out ? ESP_OK : ESP_ERR_NO_MEM;

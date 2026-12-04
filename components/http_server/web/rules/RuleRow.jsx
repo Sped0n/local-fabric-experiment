@@ -10,7 +10,9 @@ export function AddRow(p) {
       onClick={(e) => {
         // Named details groups keep the open row when another open row is inserted.
         const open = e.currentTarget.form.querySelector(".rule-row[open]");
-        if (open) open.open = false;
+        if (open) {
+          open.open = false;
+        }
         p.onAdd();
       }}
     >

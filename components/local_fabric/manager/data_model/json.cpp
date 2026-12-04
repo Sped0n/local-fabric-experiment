@@ -76,16 +76,18 @@ void write_endpoints(fabric_json_output_t *out, const device_set &set, const dev
     fabric_json_raw(out, ",\"endpoints\":{");
     for (size_t i = 0; out->data && i < d.endpoint_count; ++i) {
         const auto &ep = set.endpoints[d.first_endpoint + i];
-        if (i)
+        if (i) {
             fabric_json_raw(out, ",");
+        }
         id_key(out, ep.endpoint_id);
         fabric_json_raw(out, "{\"name\":");
         fabric_json_string(out, ep.name);
         fabric_json_raw(out, ",\"clusters\":{");
         for (size_t j = 0; out->data && j < ep.cluster_count; ++j) {
             const auto &cl = set.clusters[ep.first_cluster + j];
-            if (j)
+            if (j) {
                 fabric_json_raw(out, ",");
+            }
             fabric_json_string(out, cl.adapter->key);
             fabric_json_raw(out, ":");
             write_cluster(out, cl);
@@ -113,8 +115,9 @@ void write_device(fabric_json_output_t *out, const device_set &set, const device
         fabric_json_string(out, d.room);
     }
     if (fields != view::metadata) {
-        if (fields != view::state)
+        if (fields != view::state) {
             fabric_json_raw(out, ",");
+        }
         fabric_json_raw(out, d.online ? "\"online\":true" : "\"online\":false");
         write_endpoints(out, set, d);
     }
@@ -129,8 +132,9 @@ char *devices(const device_set &set, fabric_device_view_t which)
     fabric_json_begin(&out, 32 + set.device_count * 80 + (state ? set.cluster_count * 240 : 0));
     fabric_json_raw(&out, "{\"devices\":{");
     for (size_t i = 0; out.data && i < set.device_count; ++i) {
-        if (i)
+        if (i) {
             fabric_json_raw(&out, ",");
+        }
 
         id_key(&out, set.devices[i].id);
         write_device(&out, set, set.devices[i], state ? view::state : view::metadata);
@@ -142,7 +146,9 @@ char *detail(const device_set &set, const device &value)
 {
     fabric_json_output_t out;
     size_t clusters = 0;
-    for (size_t i = 0; i < value.endpoint_count; ++i) clusters += set.endpoints[value.first_endpoint + i].cluster_count;
+    for (size_t i = 0; i < value.endpoint_count; ++i) {
+        clusters += set.endpoints[value.first_endpoint + i].cluster_count;
+    }
     fabric_json_begin(&out, 160 + clusters * 256);
     write_device(&out, set, value, view::detail);
     return out.data;
@@ -165,8 +171,9 @@ cJSON *descriptor(const cluster_adapter &adapter, const cluster_state &state, si
     json_owner p(cJSON_CreateObject());
     if (!p || adapter.describe_property(state, index, value, p.get()) != ESP_OK ||
         !add_owned(p.get(), "value", json_owner(online ? scalar(value) : cJSON_CreateNull())) ||
-        (value.unit && !add_owned(p.get(), "unit", json_owner(cJSON_CreateStringReference(value.unit)))))
+        (value.unit && !add_owned(p.get(), "unit", json_owner(cJSON_CreateStringReference(value.unit))))) {
         return nullptr;
+    }
     return p.release();
 }
 
@@ -174,9 +181,12 @@ esp_err_t encode_cluster(const cluster_adapter &adapter, const cluster_state &st
 {
     for (size_t i = 0; i < adapter.property_count; ++i) {
         const auto v = adapter.property(state, i);
-        if (!v.name) continue; // Unsupported capability, not an unknown reading.
-        if (!add_owned(properties, v.name, json_owner(descriptor(adapter, state, i, v, true))))
+        if (!v.name) {
+            continue; // Unsupported capability, not an unknown reading.
+        }
+        if (!add_owned(properties, v.name, json_owner(descriptor(adapter, state, i, v, true)))) {
             return ESP_ERR_NO_MEM;
+        }
     }
     return adapter.describe_actions ? adapter.describe_actions(state, actions) : ESP_OK;
 }
@@ -211,8 +221,9 @@ cJSON *add_action(cJSON *actions, const char *key)
         return nullptr;
     }
     cJSON *view = cJSON_GetObjectItemCaseSensitive(action.get(), "arguments");
-    if (!add_owned(actions, key, std::move(action)))
+    if (!add_owned(actions, key, std::move(action))) {
         return nullptr;
+    }
     return view;
 }
 
@@ -231,8 +242,9 @@ esp_err_t add_number_argument(cJSON *arguments, const char *key, double minimum,
                               const char *unit)
 {
     auto value = numeric_argument("number", minimum, maximum, unit);
-    if (!value || !cJSON_AddNumberToObject(value.get(), "step", step))
+    if (!value || !cJSON_AddNumberToObject(value.get(), "step", step)) {
         return ESP_ERR_NO_MEM;
+    }
     return add_owned(arguments, key, std::move(value)) ? ESP_OK : ESP_ERR_NO_MEM;
 }
 
@@ -240,8 +252,9 @@ esp_err_t add_string_argument(cJSON *arguments, const char *key, const char *con
 {
     auto value = argument("string");
     json_owner values_json(cJSON_CreateArray());
-    if (!value || !values_json)
+    if (!value || !values_json) {
         return ESP_ERR_NO_MEM;
+    }
     for (size_t index = 0; index < value_count; ++index) {
         json_owner item(cJSON_CreateString(values[index]));
         if (!item || !cJSON_AddItemToArray(values_json.get(), item.get())) {

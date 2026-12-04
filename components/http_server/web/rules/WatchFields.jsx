@@ -10,7 +10,9 @@ export function WatchFields(p) {
     { clock: "minute", label: "Local clock · every minute" },
   ];
   function commit(rows) {
-    if (!rows.length) return p.change(undefined);
+    if (!rows.length) {
+      return p.change(undefined);
+    }
     if (
       rows.length === 1 &&
       !rows[0].clock &&
@@ -23,10 +25,14 @@ export function WatchFields(p) {
     const names = new Set(rows.map((r) => r.name).filter(Boolean));
     p.change(
       rows.map((r) => {
-        if (!pathKey(r) || r.name !== undefined) return r;
+        if (!pathKey(r) || r.name !== undefined) {
+          return r;
+        }
         let n = 1,
           name = r.clock ? "clock" : "input1";
-        while (names.has(name)) name = "input" + ++n;
+        while (names.has(name)) {
+          name = "input" + ++n;
+        }
         names.add(name);
         return { ...r, name };
       }),
@@ -84,7 +90,9 @@ export function WatchFields(p) {
                               property: pick.property,
                             }
                           : {};
-                    if (entry().name) v.name = entry().name;
+                    if (entry().name) {
+                      v.name = entry().name;
+                    }
                     update(v);
                   }}
                 />

@@ -4,10 +4,11 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 const { WEBDRIVER, FABRIC_URL, FABRIC_TOKEN } = process.env;
 const out = process.argv[2];
-if (!out || !WEBDRIVER || !FABRIC_URL || !FABRIC_TOKEN)
+if (!out || !WEBDRIVER || !FABRIC_URL || !FABRIC_TOKEN) {
   throw Error(
     "Set WEBDRIVER, FABRIC_URL and FABRIC_TOKEN and pass a screenshot directory",
   );
+}
 await mkdir(out, { recursive: true });
 async function driver(
   path,
@@ -20,7 +21,9 @@ async function driver(
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const { value } = await r.json();
-  if (!r.ok) throw Error(value.message);
+  if (!r.ok) {
+    throw Error(value.message);
+  }
   return value;
 }
 const session = await driver("/session", {
@@ -42,7 +45,9 @@ const ws = new WebSocket(session.capabilities.webSocketUrl);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(script) {
   for (let i = 0; i < 100; i++) {
-    if (await js(script)) return;
+    if (await js(script)) {
+      return;
+    }
     await wait(100);
   }
   throw Error("Timed out: " + script);
@@ -67,10 +72,15 @@ function bidi(method, params) {
   return new Promise((resolve, reject) => {
     function receive(event) {
       const r = JSON.parse(event.data);
-      if (r.id !== seq) return;
+      if (r.id !== seq) {
+        return;
+      }
       ws.removeEventListener("message", receive);
-      if (r.type === "error") reject(Error(r.message));
-      else resolve(r.result);
+      if (r.type === "error") {
+        reject(Error(r.message));
+      } else {
+        resolve(r.result);
+      }
     }
     ws.addEventListener("message", receive);
     ws.send(JSON.stringify({ id: seq, method, params }));
@@ -154,16 +164,19 @@ try {
     );
     for (const card of grid) {
       assert(card.fits, "clipped card or connectivity label");
-      for (const dimension of ["width", "height", "slot", "inset"])
+      for (const dimension of ["width", "height", "slot", "inset"]) {
         assert(
           Math.abs(card[dimension] - grid[0][dimension]) <= 1,
           "inconsistent card " + dimension + " across device groups",
         );
+      }
     }
     console.log(
       `${size}: ${width}×${height}, ${grid.length} uniform device cards`,
     );
-    if (size === "compact-desktop") continue;
+    if (size === "compact-desktop") {
+      continue;
+    }
     const device = await js(
       "return (document.querySelector('.tile-icon[data-type=light]')?.closest('.device-card')??document.querySelector('.device-card')).querySelector('a').hash",
     );

@@ -34,10 +34,13 @@ const get = async (p) =>
     )
   ).value;
 function fixture(cl, prop) {
-  for (const [id, d] of Object.entries(devices))
-    for (const [ep, e] of Object.entries(d.endpoints))
-      if (d.online && e.clusters[cl]?.properties[prop]?.value != null)
+  for (const [id, d] of Object.entries(devices)) {
+    for (const [ep, e] of Object.entries(d.endpoints)) {
+      if (d.online && e.clusters[cl]?.properties[prop]?.value != null) {
         return { device: +id, endpoint: +ep, cluster: cl, property: prop };
+      }
+    }
+  }
   throw Error(`need ${cl}.${prop}`);
 }
 const temp = fixture("temperature_measurement", "temperature_celsius"),
@@ -96,7 +99,9 @@ async function until(fn, label, timeout = 10000) {
   const end = Date.now() + timeout;
   do {
     const v = await fn();
-    if (v) return v;
+    if (v) {
+      return v;
+    }
     await sleep(70);
   } while (Date.now() < end);
   throw Error("timeout: " + label);
@@ -127,8 +132,12 @@ await until(
 );
 const samples = [];
 try {
-  if (initialDoor) await setDoor(false);
-  if (initialLamp) await setLamp(false);
+  if (initialDoor) {
+    await setDoor(false);
+  }
+  if (initialLamp) {
+    await setLamp(false);
+  }
   for (let i = 0; i < count; i++) {
     ids.push(await writer.create(definition(i)));
   }
@@ -158,7 +167,9 @@ try {
           x.property === door.property &&
           x.current,
       );
-      if (trigger < 0) return false;
+      if (trigger < 0) {
+        return false;
+      }
       // Newest first: identify this pulse by report order, not by a wall-clock comparison.
       const lights = history
         .slice(0, trigger)
@@ -169,8 +180,9 @@ try {
             x.cluster === lamp.cluster &&
             x.property === lamp.property,
         );
-      if (lights[0]?.current !== false || lights[1]?.current !== true)
+      if (lights[0]?.current !== false || lights[1]?.current !== true) {
         return false;
+      }
       const ms = (row) => {
         assert(row.time > 0, "fixture clock not synchronized");
         return Math.round(row.time * 1000);
@@ -197,6 +209,10 @@ try {
   console.log(JSON.stringify({ count, rounds, samples }));
 } finally {
   await writer.clear();
-  if ((await get(door)) !== initialDoor) await setDoor(initialDoor);
-  if ((await get(lamp)) !== initialLamp) await setLamp(initialLamp);
+  if ((await get(door)) !== initialDoor) {
+    await setDoor(initialDoor);
+  }
+  if ((await get(lamp)) !== initialLamp) {
+    await setLamp(initialLamp);
+  }
 }

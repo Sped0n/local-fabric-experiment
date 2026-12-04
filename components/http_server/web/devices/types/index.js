@@ -20,7 +20,9 @@ export function deviceType(name) {
 // Never map a tile command to an arbitrary endpoint of a multi-endpoint device.
 export function tileView(type, endpoints) {
   const ids = Object.keys(endpoints);
-  if (!ids.length) return { summary: "" };
+  if (!ids.length) {
+    return { summary: "" };
+  }
   if (ids.length > 1) {
     const states = Object.values(endpoints).map(
       (e) => e.clusters?.on_off?.properties?.on?.value,

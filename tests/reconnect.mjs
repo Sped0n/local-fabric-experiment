@@ -61,7 +61,9 @@ async function until(check, label) {
   const deadline = Date.now() + 120000;
   while (Date.now() < deadline) {
     const result = await check();
-    if (result) return result;
+    if (result) {
+      return result;
+    }
     await sleep(300);
   }
   throw Error("timed out: " + label);
@@ -80,7 +82,9 @@ try {
   try {
     members = await until(async () => {
       const snapshot = await devices();
-      if (snapshot[contact]?.online !== false) return;
+      if (snapshot[contact]?.online !== false) {
+        return;
+      }
       return Object.keys(before).filter(
         (id) => before[id].online && snapshot[id]?.online === false,
       );
@@ -97,7 +101,9 @@ try {
   }
   await until(async () => {
     const snapshot = await devices();
-    if (!members.some((id) => snapshot[id]?.online)) return false;
+    if (!members.some((id) => snapshot[id]?.online)) {
+      return false;
+    }
     for (const id of members) {
       assert(snapshot[id]?.online, "partial reconnect");
       assert.deepEqual(
@@ -130,7 +136,9 @@ try {
   );
 } finally {
   try {
-    if (queued) await setContact(original);
+    if (queued) {
+      await setContact(original);
+    }
   } finally {
     await pipe.close();
   }

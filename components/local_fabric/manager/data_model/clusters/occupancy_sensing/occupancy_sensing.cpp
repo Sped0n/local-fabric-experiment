@@ -14,8 +14,9 @@ using state = data_model::boolean_state;
 static_assert(sizeof(state) <= MANAGER_CLUSTER_STATE_MAX);
 CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader, data_model::cluster_state *storage)
 {
-    if (attribute_id != UINT32_C(0x0000))
+    if (attribute_id != UINT32_C(0x0000)) {
         return CHIP_ERROR_NOT_FOUND;
+    }
     using namespace chip::app::Clusters::OccupancySensing;
     Attributes::Occupancy::TypeInfo::DecodableType value;
     ReturnErrorOnFailure(chip::app::DataModel::Decode(reader, value));

@@ -16,7 +16,9 @@ function ClockFields(p) {
     const selected = days().includes(day)
       ? days().filter((d) => d !== day)
       : [...days(), day].sort((a, b) => a - b);
-    if (!selected.length) return;
+    if (!selected.length) {
+      return;
+    }
     const { weekday, ...rest } = p.input;
     p.change({ ...rest, weekdays: selected });
   }
@@ -58,7 +60,9 @@ function ClockFields(p) {
               value={hhmm((p.input[key] ?? (key === "end" ? 1440 : 0)) % 1440)}
               onInput={(e) => {
                 const time = e.currentTarget.value;
-                if (!time) return;
+                if (!time) {
+                  return;
+                }
                 p.change({
                   ...(!("at" in p.input) ? { start: 0, end: 1440 } : {}),
                   ...p.input,

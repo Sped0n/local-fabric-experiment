@@ -51,8 +51,9 @@ try {
         // SDK 2.4.0 swallows HTTP errors on subscription.close(); observe the real response.
         fetch: async (url, init) => {
           const response = await fetch(url, init);
-          if (JSON.parse(init.body).method === "notifications/cancelled")
+          if (JSON.parse(init.body).method === "notifications/cancelled") {
             cancelResponse = response.clone();
+          }
           return response;
         },
         requestInit: {
@@ -89,13 +90,15 @@ try {
       }
       const { value } = await read(client, uri);
       assert.equal(typeof value, "boolean");
-      if (!pass) original = value;
-      else
+      if (!pass) {
+        original = value;
+      } else {
         assert.equal(
           value,
           !original,
           "new client did not read the changed state",
         );
+      }
 
       const changed = Promise.withResolvers();
       client.setNotificationHandler("notifications/resources/updated", (n) =>
@@ -118,7 +121,9 @@ try {
         timer.abort();
       }
       assert.equal((await read(client, uri)).value, !value);
-      if (pass) restore = false;
+      if (pass) {
+        restore = false;
+      }
       console.log(
         `PASS: ${pass ? "reconnected" : "initial"} subscription acknowledged, notified and read back ${!value}`,
       );
@@ -137,7 +142,9 @@ try {
   }
 } finally {
   try {
-    if (restore) await set(original);
+    if (restore) {
+      await set(original);
+    }
   } finally {
     await pipe.close();
   }

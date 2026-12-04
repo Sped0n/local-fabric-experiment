@@ -19,8 +19,9 @@ struct state {
 static_assert(sizeof(state) <= MANAGER_CLUSTER_STATE_MAX);
 CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader, data_model::cluster_state *storage)
 {
-    if (attribute_id != UINT32_C(0x0000))
+    if (attribute_id != UINT32_C(0x0000)) {
         return CHIP_ERROR_NOT_FOUND;
+    }
     chip::app::DataModel::Nullable<int16_t> value;
     ReturnErrorOnFailure(chip::app::DataModel::Decode(reader, value));
     VerifyOrReturnError(value.IsNull() || value.Value() >= -27315, CHIP_ERROR_INVALID_ARGUMENT);

@@ -3,8 +3,9 @@
 import assert from "node:assert/strict";
 import { createClient } from "../components/http_server/web/mcp.js";
 const { FABRIC_URL: url, FABRIC_TOKEN: token } = process.env;
-if (!url || !token)
+if (!url || !token) {
   throw Error("Set FABRIC_URL and FABRIC_TOKEN (current serial bearer token)");
+}
 const mcp = createClient(token, url);
 async function api(path, body, ok = true) {
   if (path === "/action") {
@@ -17,10 +18,11 @@ async function api(path, body, ok = true) {
     }
     return mcp.call("device.action", body);
   }
-  if (path.startsWith("/devices/"))
+  if (path.startsWith("/devices/")) {
     return JSON.parse(
       await mcp.call("device.get", { device_id: Number(path.slice(9)) }),
     );
+  }
   return mcp.read("fabric:/" + path);
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -28,7 +30,9 @@ async function until(read, match, label) {
   let value;
   for (let i = 0; i < 40; i++) {
     value = await read();
-    if (match(value)) return value;
+    if (match(value)) {
+      return value;
+    }
     await sleep(250);
   }
   throw Error(`${label}: last observed ${JSON.stringify(value)}`);
@@ -38,22 +42,25 @@ const list = await api("/devices/metadata"),
 for (const device_id of Object.keys(list.devices).map(Number)) {
   const d = await api("/devices/" + device_id);
   assert(d.online, `offline: ${d.name}`);
-  for (const [ep, endpoint] of Object.entries(d.endpoints))
+  for (const [ep, endpoint] of Object.entries(d.endpoints)) {
     for (const [cluster, c] of Object.entries(endpoint.clusters)) {
       // Exercise pause/resume on the same RVC that this test puts into Cleaning.
       if (
         cluster === "rvc_operational_state" &&
         !endpoint.clusters.rvc_run_mode
-      )
+      ) {
         continue;
+      }
       const candidate = { device_id, endpoint_id: +ep, cluster, c };
       if (
         !clusters.has(cluster) ||
         Object.keys(c.actions).length >
           Object.keys(clusters.get(cluster).c.actions).length
-      )
+      ) {
         clusters.set(cluster, candidate);
+      }
     }
+  }
 }
 const measurements = {
   power_source: ["battery_percent", "percent"],
@@ -83,8 +90,9 @@ for (const [key, [property, unit]] of Object.entries(measurements)) {
 for (const [key, p] of [
   ["occupancy_sensing", "occupied"],
   ["boolean_state", "state"],
-])
+]) {
   assert.equal(typeof clusters.get(key).c.properties[p].value, "boolean");
+}
 async function act(key, name, args, verify, invalid = false) {
   const { device_id, endpoint_id, cluster, c } = clusters.get(key);
   assert(c.actions[name], `${key}.${name} not advertised`);
@@ -93,7 +101,9 @@ async function act(key, name, args, verify, invalid = false) {
     { device_id, endpoint_id, cluster, action: name, arguments: args },
     !invalid,
   );
-  if (invalid) return;
+  if (invalid) {
+    return;
+  }
   await until(
     () => api("/status"),
     (s) => s.control === "ESP_OK",

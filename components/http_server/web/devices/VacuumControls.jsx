@@ -15,7 +15,9 @@ export function VacuumControls(p) {
     p.clusters[cleanMode]?.actions?.set_mode?.arguments?.mode?.enum;
   function sendPrimary() {
     const { cluster, action, args } = view().primary;
-    if (action) p.commands.send(p.ep, cluster, action, args ?? {});
+    if (action) {
+      p.commands.send(p.ep, cluster, action, args ?? {});
+    }
   }
   return (
     <>

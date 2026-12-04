@@ -19,12 +19,15 @@ constexpr uint32_t kAggregatorDeviceType = UINT32_C(0x000e);
 bool has_device_type(const data_model::report &report, uint16_t endpoint_id, uint32_t device_type)
 {
     for (size_t i = 0; i < report.endpoint_count; ++i) {
-        if (report.endpoint_ids[i] != endpoint_id)
+        if (report.endpoint_ids[i] != endpoint_id) {
             continue;
+        }
         const auto &endpoint = report.descriptor->endpoints[i];
-        for (uint32_t j = 0; j < endpoint.device_type_count; ++j)
-            if (endpoint.device_types[j] == device_type)
+        for (uint32_t j = 0; j < endpoint.device_type_count; ++j) {
+            if (endpoint.device_types[j] == device_type) {
                 return true;
+            }
+        }
         break;
     }
     return false;
@@ -73,8 +76,9 @@ bool find_parent(const data_model::report &report, uint16_t endpoint_id, uint16_
             continue;
         }
         has_candidate = true;
-        if (has_closer_parent(report, endpoint_id, candidate))
+        if (has_closer_parent(report, endpoint_id, candidate)) {
             continue;
+        }
         if (!found) {
             parent = candidate;
             found = true;
@@ -83,10 +87,12 @@ bool find_parent(const data_model::report &report, uint16_t endpoint_id, uint16_
             return false;
         }
     }
-    if (!found && has_candidate)
+    if (!found && has_candidate) {
         *out_ambiguous = true;
-    if (found)
+    }
+    if (found) {
         *out_parent = parent;
+    }
     return found;
 }
 
@@ -97,8 +103,9 @@ bool resolve_root(const data_model::report &report, uint16_t endpoint_id, uint16
         uint16_t parent = 0;
         bool ambiguous = false;
         if (!find_parent(report, current, &parent, &ambiguous)) {
-            if (ambiguous)
+            if (ambiguous) {
                 return false;
+            }
             *out_root = current;
             return true;
         }
@@ -106,8 +113,9 @@ bool resolve_root(const data_model::report &report, uint16_t endpoint_id, uint16
             *out_root = current;
             return true;
         }
-        if (parent == endpoint_id)
+        if (parent == endpoint_id) {
             return false;
+        }
         current = parent;
     }
     return false;
@@ -115,20 +123,27 @@ bool resolve_root(const data_model::report &report, uint16_t endpoint_id, uint16
 
 uint8_t type_priority(const char *type)
 {
-    if (!strcmp(type, "rvc"))
+    if (!strcmp(type, "rvc")) {
         return 90;
-    if (!strcmp(type, "thermostat"))
+    }
+    if (!strcmp(type, "thermostat")) {
         return 80;
-    if (!strcmp(type, "fan"))
+    }
+    if (!strcmp(type, "fan")) {
         return 70;
-    if (!strcmp(type, "light"))
+    }
+    if (!strcmp(type, "light")) {
         return 60;
-    if (!strcmp(type, "plug"))
+    }
+    if (!strcmp(type, "plug")) {
         return 50;
-    if (!strcmp(type, "switch"))
+    }
+    if (!strcmp(type, "switch")) {
         return 40;
-    if (!strcmp(type, "sensor"))
+    }
+    if (!strcmp(type, "sensor")) {
         return 30;
+    }
     return 0;
 }
 
@@ -136,21 +151,24 @@ bool has_any_device_type(const data_model::report &report, uint16_t endpoint_id,
                          size_t type_count)
 {
     for (size_t index = 0; index < type_count; ++index) {
-        if (has_device_type(report, endpoint_id, types[index]))
+        if (has_device_type(report, endpoint_id, types[index])) {
             return true;
+        }
     }
     return false;
 }
 
 const char *type_for_endpoint(const data_model::report &report, uint16_t endpoint_id)
 {
-    if (has_device_type(report, endpoint_id, UINT32_C(0x0074)))
+    if (has_device_type(report, endpoint_id, UINT32_C(0x0074))) {
         return "rvc";
+    }
     if (has_device_type(report, endpoint_id, UINT32_C(0x0301))) {
         return "thermostat";
     }
-    if (has_device_type(report, endpoint_id, UINT32_C(0x002b)))
+    if (has_device_type(report, endpoint_id, UINT32_C(0x002b))) {
         return "fan";
+    }
 
     constexpr uint32_t kLightTypes[] = {UINT32_C(0x0100), UINT32_C(0x0101), UINT32_C(0x010c), UINT32_C(0x010d)};
     if (has_any_device_type(report, endpoint_id, kLightTypes, sizeof(kLightTypes) / sizeof(kLightTypes[0]))) {

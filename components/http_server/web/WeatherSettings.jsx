@@ -14,9 +14,13 @@ export function WeatherSettings() {
         referrerPolicy: "no-referrer",
         signal: AbortSignal.timeout(10000),
       });
-      if (!r.ok) throw Error("Location lookup unavailable");
+      if (!r.ok) {
+        throw Error("Location lookup unavailable");
+      }
       const rows = parse(await r.json());
-      if (!rows.length) throw Error("No matching city");
+      if (!rows.length) {
+        throw Error("No matching city");
+      }
       setChoices(rows);
     } finally {
       setBusy(false);
@@ -43,7 +47,7 @@ export function WeatherSettings() {
         onSubmit={(e) => {
           e.preventDefault();
           const query = e.currentTarget.elements.city.value.trim();
-          if (query)
+          if (query) {
             attempt(() =>
               lookup(
                 "https://geocoding-api.open-meteo.com/v1/search?count=5&name=" +
@@ -58,6 +62,7 @@ export function WeatherSettings() {
                   })),
               ),
             );
+          }
         }}
       >
         <label>

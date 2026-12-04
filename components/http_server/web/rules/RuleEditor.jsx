@@ -95,7 +95,9 @@ export function RuleEditor(p) {
       >
         {(key) => {
           const [id, device] = key.split("/");
-          if (id === "history") return <Traces visible={p.visible} />;
+          if (id === "history") {
+            return <Traces visible={p.visible} />;
+          }
           const existing = () =>
             rules().find((row) => row?.rule_id === Number(id));
           return (
@@ -168,7 +170,9 @@ function Editor(p) {
       })),
     ]);
   async function commit(definition) {
-    if (busy()) return;
+    if (busy()) {
+      return;
+    }
     const route = location.hash;
     setBusy(true);
     try {
@@ -183,12 +187,16 @@ function Editor(p) {
             }),
           )
         : await mcp.call("rule.remove", expected);
-      if (definition) baseline = saved;
+      if (definition) {
+        baseline = saved;
+      }
       const updated = await mcp.read("fabric://automation/rules");
       if (location.hash === route) {
-        if (!definition) location.hash = "automation";
-        else if (p.id === "new")
+        if (!definition) {
+          location.hash = "automation";
+        } else if (p.id === "new") {
           location.replace("#automation/" + saved.rule_id);
+        }
       }
 
       setRules(updated);
@@ -200,7 +208,9 @@ function Editor(p) {
   const set = (k, v) => setDraft({ ...draft(), [k]: v });
   const selected = (items, k) => {
     const p = items.find((o) => pathKey(o) === k);
-    if (!p) return undefined;
+    if (!p) {
+      return undefined;
+    }
     const { label, meta, ...rest } = p;
     return rest;
   };
@@ -222,14 +232,19 @@ function Editor(p) {
         (!def.when || (Array.isArray(def.when) && !def.when.length))) ||
       (def.mode === "visual" && !def.triggers?.length) ||
       (def.mode === "visual" && !def.action)
-    )
+    ) {
       throw Error("Select what to watch and an action");
+    }
     if (def.mode === "visual") {
       const readSteps = (items, section) =>
         items.map((step, i) => {
-          if (step.delay_s !== undefined) return step;
+          if (step.delay_s !== undefined) {
+            return step;
+          }
           const desc = descriptor(step);
-          if (!desc) throw Error("Select an available action for each step");
+          if (!desc) {
+            throw Error("Select an available action for each step");
+          }
           return {
             ...step,
             arguments: parameters(
@@ -240,7 +255,9 @@ function Editor(p) {
         });
       const items = readSteps(steps(), "then");
       def.otherwise = readSteps(def.otherwise ?? [], "otherwise");
-      if (!items.length) throw Error("Add an action or delay");
+      if (!items.length) {
+        throw Error("Add an action or delay");
+      }
       def.action = items.length === 1 ? items[0] : items;
       delete def.source;
     }
@@ -262,10 +279,13 @@ function Editor(p) {
                 form.querySelector(
                   "input:invalid,select:invalid,textarea:invalid",
                 )
-              )
+              ) {
                 return;
+              }
               const row = e.target.closest("details");
-              if (row) row.open = true;
+              if (row) {
+                row.open = true;
+              }
             },
             true,
           )
@@ -426,7 +446,9 @@ function Editor(p) {
                 class="danger"
                 disabled={busy()}
                 onClick={() => {
-                  if (confirm("Delete this rule?")) edit(() => commit(null));
+                  if (confirm("Delete this rule?")) {
+                    edit(() => commit(null));
+                  }
                 }}
               >
                 Delete rule

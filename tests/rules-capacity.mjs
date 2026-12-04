@@ -4,31 +4,37 @@ import { writeFile } from "node:fs/promises";
 import { createClient } from "../components/http_server/web/mcp.js";
 const { FABRIC_URL: url, FABRIC_TOKEN: token, FABRIC_PIPE: pipe } = process.env;
 const phase = process.argv[2];
-if (!url || !token || !pipe || !["fill", "restore", "clean"].includes(phase))
+if (!url || !token || !pipe || !["fill", "restore", "clean"].includes(phase)) {
   throw Error("Set FABRIC_URL/TOKEN/PIPE; choose fill, restore or clean");
+}
 const c = createClient(token, url),
   rules = () => c.read("fabric://automation/rules"),
   pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const prefix = "slots32-e2e-";
 async function clean() {
-  for (const { rule_id, revision, title } of await rules())
-    if (title.startsWith(prefix))
+  for (const { rule_id, revision, title } of await rules()) {
+    if (title.startsWith(prefix)) {
       await c.call("rule.remove", { rule_id, revision });
+    }
+  }
 }
 async function main() {
-  if (phase === "clean") return clean();
+  if (phase === "clean") {
+    return clean();
+  }
   const initial = await rules();
   assert.equal(initial.length, phase === "fill" ? 0 : 32);
-  if (phase === "fill")
+  if (phase === "fill") {
     assert(
       initial.every((r) => r === null),
       "all slots must be empty",
     );
-  else
+  } else {
     assert(
       initial.every((r, i) => r?.title === prefix + (i + 1)),
       "expected the test-owned slots after reboot",
     );
+  }
   const match = Object.entries(
     (await c.read("fabric://devices/state")).devices,
   ).find(([, d]) => d.online && d.endpoints["2"]?.clusters.boolean_state);
@@ -54,8 +60,9 @@ async function main() {
     return def;
   }
   if (phase === "fill") {
-    for (let slot = 1; slot <= 32; slot++)
+    for (let slot = 1; slot <= 32; slot++) {
       await c.call("rule.create", { definition: definition(slot) });
+    }
     const { rule_id, revision } = (await rules()).find(
       (r) => r.title === prefix + 17,
     );
@@ -65,11 +72,12 @@ async function main() {
       definition: definition(17, true),
     });
   } else {
-    for (let slot = 1; slot <= 32; slot++)
+    for (let slot = 1; slot <= 32; slot++) {
       assert.equal(
         initial[slot - 1].source,
         definition(slot, slot === 17).source,
       );
+    }
   }
   const before = (await c.read(uri)).value;
   assert.equal(typeof before, "boolean");
@@ -94,14 +102,19 @@ async function main() {
               `${j === 17 ? "replacement" : j}:${before ? "off" : "on"}`,
         ),
       )
-    )
+    ) {
       break;
-    if (i === 25) throw Error("not all matching Lua bodies executed");
+    }
+    if (i === 25) {
+      throw Error("not all matching Lua bodies executed");
+    }
     await pause(200);
   }
   console.log(
     `PASS ${phase}: all 32 full-size rules executed on one contact report, including replacement (${Date.now() - start} ms including MCP readback)`,
   );
-  if (phase === "restore") await clean();
+  if (phase === "restore") {
+    await clean();
+  }
 }
 await main();

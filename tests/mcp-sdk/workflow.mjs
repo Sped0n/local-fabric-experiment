@@ -50,7 +50,9 @@ async function until(label, check) {
   const end = Date.now() + 10000;
   do {
     const result = await check();
-    if (result) return result;
+    if (result) {
+      return result;
+    }
     await sleep(100);
   } while (Date.now() < end);
   throw Error(`Timed out: ${label}`);
@@ -199,12 +201,14 @@ try {
       version &&
       (await read(rules)).find((r) => r.rule_id === version.rule_id)?.title ===
         title
-    )
+    ) {
       await success("rule.remove", version);
+    }
     if (changedValues) {
       await setContact(originalContact);
-      if ((await read(on)).value !== originalLight)
+      if ((await read(on)).value !== originalLight) {
         await lightOn(originalLight);
+      }
       await until(
         "restore fixture states",
         async () =>

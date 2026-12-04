@@ -111,30 +111,44 @@ function Selector(p) {
   );
 }
 function describePath(path, items) {
-  if (!path) return "";
-  if (path.weather)
+  if (!path) {
+    return "";
+  }
+  if (path.weather) {
     return items.find((o) => o.weather === path.weather)?.label ?? path.weather;
+  }
   if (path.clock) {
     const time = (m) =>
       String(Math.floor(m / 60)).padStart(2, "0") +
       ":" +
       String(m % 60).padStart(2, "0");
-    if (path.at != null) return "Local clock · " + time(path.at);
-    if (path.start != null && path.end != null)
+    if (path.at != null) {
+      return "Local clock · " + time(path.at);
+    }
+    if (path.start != null && path.end != null) {
       return "Local clock · " + time(path.start) + "–" + time(path.end);
+    }
     return "Local clock";
   }
-  if (path.delay_s !== undefined) return "Wait " + path.delay_s + " s";
-  if (path.hook) return path.hook;
-  if (!path.device) return "";
+  if (path.delay_s !== undefined) {
+    return "Wait " + path.delay_s + " s";
+  }
+  if (path.hook) {
+    return path.hook;
+  }
+  if (!path.device) {
+    return "";
+  }
   const name =
     devices.find((d) => d.device_id === path.device)?.name ?? "#" + path.device;
-  if (path.cluster === "level_control" && path.arguments?.level_percent != null)
+  if (path.cluster === "level_control" && path.arguments?.level_percent != null) {
     return (
       "Set " + name + " brightness to " + path.arguments.level_percent + "%"
     );
-  if (path.cluster === "on_off" && typeof path.arguments?.on === "boolean")
+  }
+  if (path.cluster === "on_off" && typeof path.arguments?.on === "boolean") {
     return "Turn " + (path.arguments.on ? "on " : "off ") + name;
+  }
   return (
     name +
     " · " +
@@ -144,9 +158,12 @@ function describePath(path, items) {
 }
 function operatorLabel(op, cluster) {
   if (op === "true" || op === "false") {
-    if (cluster === "on_off") return op === "true" ? "is on" : "is off";
-    if (cluster === "occupancy_sensing")
+    if (cluster === "on_off") {
+      return op === "true" ? "is on" : "is off";
+    }
+    if (cluster === "occupancy_sensing") {
       return op === "true" ? "is occupied" : "is unoccupied";
+    }
     return "is " + op;
   }
   return (
@@ -163,9 +180,13 @@ function operatorLabel(op, cluster) {
 }
 function describeTest(test, items) {
   const title = describePath(test, items);
-  if (!title || test?.clock || !test.op) return title;
+  if (!title || test?.clock || !test.op) {
+    return title;
+  }
   const comparison = title + " " + operatorLabel(test.op, test.cluster);
-  if (test.op === "changes" || test.type === "boolean") return comparison;
+  if (test.op === "changes" || test.type === "boolean") {
+    return comparison;
+  }
   const meta = items.find((o) => pathKey(o) === pathKey(test))?.meta;
   const option = meta?.enum?.find((o) => (o?.value ?? o) === test.value);
   return (
@@ -186,12 +207,15 @@ const operators = {
 };
 function choices(meta) {
   const out = [...(meta.enum ?? [])];
-  if (meta.value != null && !out.some((v) => (v?.value ?? v) === meta.value))
+  if (meta.value != null && !out.some((v) => (v?.value ?? v) === meta.value)) {
     out.push({ value: meta.value, label: meta.label ?? meta.value });
+  }
   return out;
 }
 function makeTest(p, op) {
-  if (!p) return undefined;
+  if (!p) {
+    return undefined;
+  }
   const { label, meta, ...path } = p;
   const t = { ...path, type: meta.type, op: op ?? operators[meta.type][0] };
   if (t.type !== "boolean" && t.op !== "changes") {

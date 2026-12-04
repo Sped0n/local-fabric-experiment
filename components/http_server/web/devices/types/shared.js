@@ -14,7 +14,9 @@ export function display(clusters, row) {
 }
 export function powerButton(clusters) {
   const on = value(clusters, power)?.value;
-  if (typeof on !== "boolean" || !clusters.on_off.actions?.set) return null;
+  if (typeof on !== "boolean" || !clusters.on_off.actions?.set) {
+    return null;
+  }
   return {
     label: "Power",
     pressed: on,

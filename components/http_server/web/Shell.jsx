@@ -56,11 +56,16 @@ export function Shell(p) {
     section() === "automation" ? hash() : previous || "automation",
   );
   const navigate = () => {
-    if (page() === "devices" && !hash().includes("/"))
+    if (page() === "devices" && !hash().includes("/")) {
       gridScroll = main.scrollTop;
+    }
     setHash(route());
-    if (!system.includes(page())) setMatterOpen(true);
-    if (drawer.open) drawer.close();
+    if (!system.includes(page())) {
+      setMatterOpen(true);
+    }
+    if (drawer.open) {
+      drawer.close();
+    }
     requestAnimationFrame(() => {
       main.scrollTop =
         page() === "devices" && !hash().includes("/") ? gridScroll : 0;
@@ -68,7 +73,9 @@ export function Shell(p) {
   };
   const desktop = matchMedia("(min-width: 1024px)");
   const closeOnDesktop = () => {
-    if (desktop.matches && drawer.open) drawer.close();
+    if (desktop.matches && drawer.open) {
+      drawer.close();
+    }
   };
   window.addEventListener("hashchange", navigate);
   desktop.addEventListener("change", closeOnDesktop);
@@ -88,7 +95,9 @@ export function Shell(p) {
           aria-current={page() === id ? "page" : undefined}
           title={pages[id]}
           onClick={() => {
-            if (drawer.open) drawer.close();
+            if (drawer.open) {
+              drawer.close();
+            }
           }}
         >
           {!nested && <Icon name={id} />}
@@ -107,7 +116,9 @@ export function Shell(p) {
             if (compact()) {
               setCollapsed(false);
               setMatterOpen(true);
-            } else setMatterOpen(!matterOpen());
+            } else {
+              setMatterOpen(!matterOpen());
+            }
           }}
         >
           <Icon name="matter" />
@@ -149,8 +160,9 @@ export function Shell(p) {
           if (
             e.target === drawer &&
             e.clientX >= drawer.getBoundingClientRect().right
-          )
+          ) {
             drawer.close();
+          }
         }}
       >
         <button class="close-menu" onClick={() => drawer.close()}>

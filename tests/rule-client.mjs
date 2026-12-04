@@ -20,7 +20,9 @@ export function ruleClient(client) {
       versions.delete(id);
     },
     async clear() {
-      for (const id of [...versions.keys()]) await this.remove(id);
+      for (const id of [...versions.keys()]) {
+        await this.remove(id);
+      }
     },
   };
 }

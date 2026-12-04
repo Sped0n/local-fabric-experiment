@@ -31,12 +31,14 @@ T *fabric_new_array(size_t count)
 {
     constexpr size_t alignment = alignof(T) > alignof(void *) ? alignof(T) : alignof(void *);
     constexpr size_t overhead = sizeof(void *) + alignment - 1;
-    if (!count || count > (SIZE_MAX - overhead) / sizeof(T))
+    if (!count || count > (SIZE_MAX - overhead) / sizeof(T)) {
         return nullptr;
+    }
     size_t bytes = count * sizeof(T);
     void *base = fabric_malloc(bytes + overhead);
-    if (!base)
+    if (!base) {
         return nullptr;
+    }
     void *data = static_cast<char *>(base) + sizeof(void *);
     size_t space = bytes + alignment - 1;
     std::align(alignment, bytes, data, space);
@@ -50,7 +52,9 @@ void fabric_delete_array(T *data, size_t count)
     if (data) {
         void *base;
         memcpy(&base, reinterpret_cast<const char *>(data) - sizeof(base), sizeof(base));
-        while (count) data[--count].~T();
+        while (count) {
+            data[--count].~T();
+        }
         free(base);
     }
 }

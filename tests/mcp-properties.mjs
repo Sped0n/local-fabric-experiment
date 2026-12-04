@@ -2,7 +2,9 @@
 import assert from "node:assert/strict";
 import { createClient } from "../components/http_server/web/mcp.js";
 const { FABRIC_URL: url, FABRIC_TOKEN: token } = process.env;
-if (!url || !token) throw Error("Set FABRIC_URL and FABRIC_TOKEN");
+if (!url || !token) {
+  throw Error("Set FABRIC_URL and FABRIC_TOKEN");
+}
 const c = createClient(token, url);
 const devices = (await c.read("fabric://devices/state")).devices;
 const match = Object.entries(devices).find(
@@ -31,8 +33,9 @@ async function until(uri, v) {
     if (
       (await c.read(uri)).value === v &&
       (await c.read("fabric://status")).control === "ESP_OK"
-    )
+    ) {
       return;
+    }
     await pause(150);
   }
   throw Error(uri + " did not reach " + v);

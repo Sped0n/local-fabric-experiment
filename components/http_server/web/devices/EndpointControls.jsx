@@ -56,7 +56,9 @@ function PropertyControl(p) {
                     (v) => String(v?.value ?? v) === e.currentTarget.value,
                   );
                   e.currentTarget.value = String(value() ?? "");
-                  if (selected != null) send(selected?.value ?? selected);
+                  if (selected != null) {
+                    send(selected?.value ?? selected);
+                  }
                 }}
               >
                 <Show
@@ -132,13 +134,16 @@ export function EndpointControls(p) {
   function binds(r) {
     const c = clusters()[r.cluster],
       args = c?.actions?.[r.action]?.arguments;
-    if (!args) return false;
+    if (!args) {
+      return false;
+    }
     if (
       r.companion &&
       (c.properties[r.companion]?.value == null ||
         c.properties[r.property]?.value == null)
-    )
+    ) {
       return false;
+    }
     const keys = [
       r.argument ?? r.property,
       ...(r.companion ? [r.companion] : []),

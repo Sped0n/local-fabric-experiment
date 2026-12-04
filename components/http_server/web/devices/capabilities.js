@@ -36,17 +36,25 @@ export function capabilityName(cluster, key) {
   );
 }
 export function reading(cluster, key, prop) {
-  if (prop?.value == null) return "Unknown";
-  if (prop.label != null) return prop.label;
+  if (prop?.value == null) {
+    return "Unknown";
+  }
+  if (prop.label != null) {
+    return prop.label;
+  }
   if (
     cluster === "rvc_operational_state" &&
     key === "state" &&
     typeof prop.value === "string"
-  )
+  ) {
     return prop.value.replaceAll("_", " ");
-  if (cluster === "on_off") return prop.value ? "On" : "Off";
-  if (cluster === "occupancy_sensing")
+  }
+  if (cluster === "on_off") {
+    return prop.value ? "On" : "Off";
+  }
+  if (cluster === "occupancy_sensing") {
     return prop.value ? "Occupied" : "Unoccupied";
+  }
   const units = {
     percent: "%",
     celsius: " °C",

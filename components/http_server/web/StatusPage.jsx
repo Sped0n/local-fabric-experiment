@@ -45,17 +45,25 @@ function Heap(p) {
 export function StatusPage() {
   const [error, setError] = createSignal("");
   createEffect(link, (live) => {
-    if (live !== "Live") return;
+    if (live !== "Live") {
+      return;
+    }
     let busy = false,
       closed = false;
     async function sample() {
-      if (document.hidden || busy) return;
+      if (document.hidden || busy) {
+        return;
+      }
       busy = true;
       try {
         await refreshStatus();
-        if (!closed) setError("");
+        if (!closed) {
+          setError("");
+        }
       } catch (e) {
-        if (!closed) setError(e.message);
+        if (!closed) {
+          setError(e.message);
+        }
       } finally {
         busy = false;
       }

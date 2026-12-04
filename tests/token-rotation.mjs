@@ -6,10 +6,11 @@ const {
   FABRIC_TOKEN: token,
   FABRIC_ROTATE_TOKEN: optIn,
 } = process.env;
-if (!url || !token || optIn !== "1")
+if (!url || !token || optIn !== "1") {
   throw Error(
     "Set FABRIC_URL, FABRIC_TOKEN and FABRIC_ROTATE_TOKEN=1 for a disposable test board",
   );
+}
 const headers = { Authorization: `Bearer ${token}` };
 const rotate = (h, body) =>
   fetch(url + "/settings/token/rotate", {
@@ -39,7 +40,9 @@ try {
   try {
     while (!(await watch.next()).done) {}
   } catch (e) {
-    if (timeout.aborted) throw e;
+    if (timeout.aborted) {
+      throw e;
+    }
   }
   assert.equal(
     (await fetch(url + "/mcp", request("ping", {}, 1, token))).status,

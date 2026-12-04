@@ -15,16 +15,21 @@ function Feed(p) {
           try {
             for await (const _ of client.watch([uri], stop.signal)) {
               const s = await client.read(uri);
-              if (stop.signal.aborted) return;
+              if (stop.signal.aborted) {
+                return;
+              }
               setSnapshot(s);
               setError("");
             }
           } catch (e) {
-            if (stop.signal.aborted) return;
+            if (stop.signal.aborted) {
+              return;
+            }
             setError(e.message);
           }
-          if (!stop.signal.aborted)
+          if (!stop.signal.aborted) {
             await new Promise((r) => setTimeout(r, 1000));
+          }
         }
       })();
       return () => stop.abort();

@@ -9,12 +9,15 @@ const {
   FABRIC_PIPE: pipe,
   WEBDRIVER = "http://127.0.0.1:4444",
 } = process.env;
-if (!url || !token || !pipe)
+if (!url || !token || !pipe) {
   throw Error("Set FABRIC_URL, FABRIC_TOKEN and FABRIC_PIPE");
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(f, label) {
   for (let i = 0; i < 60; i++) {
-    if (await f()) return;
+    if (await f()) {
+      return;
+    }
     await sleep(250);
   }
   throw Error("timeout: " + label);
@@ -30,7 +33,9 @@ async function driver(
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   let { value } = await res.json();
-  if (!res.ok) throw Error(value.message);
+  if (!res.ok) {
+    throw Error(value.message);
+  }
   return value;
 }
 const mcp = createClient(token, url);
@@ -43,10 +48,13 @@ assert(!(await testRule()), "test title already in use");
 const { devices } = await mcp.read("fabric://devices/state");
 let sensor, light;
 for (const [id, { endpoints }] of Object.entries(devices)) {
-  if (endpoints[2]?.clusters.boolean_state) sensor = Number(id);
+  if (endpoints[2]?.clusters.boolean_state) {
+    sensor = Number(id);
+  }
   const clusters = endpoints[1]?.clusters;
-  if (clusters?.on_off && clusters.level_control && !clusters.color_control)
+  if (clusters?.on_off && clusters.level_control && !clusters.color_control) {
     light = Number(id);
+  }
 }
 assert(sensor && light, "missing contact + dimmable light");
 const initialPower =
@@ -159,8 +167,9 @@ try {
     "activity",
     "automation",
     "devices",
-  ])
+  ]) {
     await navigate(page);
+  }
   await cmd("/window/rect", { width: 1280, height: 850 });
   await js(`document.querySelector('[aria-label="Collapse sidebar"]').click()`);
   await js(`document.querySelector('[aria-label="Expand sidebar"]').click()`);
@@ -192,7 +201,9 @@ try {
         body,
       light,
     );
-  if (!initialPower) await tile("tile.querySelector('.power').click()");
+  if (!initialPower) {
+    await tile("tile.querySelector('.power').click()");
+  }
   await until(() => reading(true), "grid power on");
   await openLight();
   const slider = () =>
@@ -302,12 +313,13 @@ try {
     const current = (await mcp.read("fabric://devices/metadata")).devices[
       light
     ];
-    if (current?.name === name && current.room === room)
+    if (current?.name === name && current.room === room) {
       await mcp.call("device.set_identity", {
         device_id: light,
         name: original.name,
         room: original.room,
       });
+    }
   }
   await until(
     () =>
@@ -583,11 +595,12 @@ try {
   if (installed) {
     {
       const r = await testRule();
-      if (r)
+      if (r) {
         await mcp.call("rule.remove", {
           rule_id: r.rule_id,
           revision: r.revision,
         });
+      }
     }
     await writeFile(
       pipe,

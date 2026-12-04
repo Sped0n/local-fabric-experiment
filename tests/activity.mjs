@@ -29,7 +29,9 @@ const key = `run-test-${Date.now()}`,
 async function until(fn, label) {
   for (let i = 0; i < 60; i++) {
     const v = await fn();
-    if (v) return v;
+    if (v) {
+      return v;
+    }
     await sleep(100);
   }
   throw Error("timeout: " + label);
@@ -50,8 +52,11 @@ async function report(value) {
 }
 async function save(label, def) {
   const definition = { title: title(label), enabled: true, ...def };
-  if (id) await client.update(id, definition);
-  else id = await client.create(definition);
+  if (id) {
+    await client.update(id, definition);
+  } else {
+    id = await client.create(definition);
+  }
   await sleep(200);
   return id;
 }

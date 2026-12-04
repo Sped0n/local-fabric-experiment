@@ -64,8 +64,9 @@ for (const change of [
   { action: { ...lamp, arguments: { on: 1 } } },
   { triggers: Array(5).fill(hot) },
   { action: Array(9).fill(draft.action[0]) },
-])
+]) {
   assert.throws(() => save(change));
+}
 const simple = save({
   triggers: [{ ...door, op: "changes" }],
   conditions: [],
