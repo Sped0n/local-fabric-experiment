@@ -12,23 +12,26 @@ uint32_t data_model::record_changes(device_activity_t *history, uint32_t device,
         : 0;
     for (size_t i = 0; i < adapter.property_count; i++) {
         const auto a = adapter.property(before, i), b = adapter.property(after, i);
-        if (!a.name && !b.name)
+        if (!a.name && !b.name) {
             continue;
+        }
         if (!a.name || !b.name) {
             changes |= FABRIC_DEVICE_STATE;
             continue;
         }
         if (a.choices != b.choices || a.actions != b.actions || a.action_min != b.action_min ||
-            a.action_max != b.action_max)
+            a.action_max != b.action_max) {
             changes |= FABRIC_DEVICE_STATE;
+        }
         if (a.type == b.type &&
             (a.type == property_type::unknown || (a.type == property_type::boolean && a.boolean == b.boolean) ||
              (a.type == property_type::number && a.number == b.number) ||
-             (a.type == property_type::text && !strcmp(a.text, b.text))))
+             (a.type == property_type::text && !strcmp(a.text, b.text)))) {
             continue;
+        }
         changes |= FABRIC_DEVICE_STATE;
         if (a.type != property_type::unknown) {
-            device_activity_append(history, device, endpoint, adapter.key, b);
+            manager::activity::append(history, device, endpoint, adapter.key, b);
             changes |= FABRIC_DEVICE_ACTIVITY;
         }
     }

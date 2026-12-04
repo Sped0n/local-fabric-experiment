@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "core/core.h"
-#include "private/alloc.h"
+
 
 #include "esp_check.h"
 #include "esp_random.h"
@@ -17,6 +17,8 @@
 namespace {
 
 const char *const kTag = "fabric_core_store";
+constexpr char kIdentityKey[] = "identity";
+constexpr char kNodeIdsKey[] = "nodes";
 constexpr uint32_t kMagic = 0x4c464331; // LFC1
 constexpr uint16_t kVersion = 1;
 struct identity_blob {
@@ -28,7 +30,7 @@ struct identity_blob {
     uint64_t next_node_id;
 };
 
-esp_err_t core_store_identity(fabric_core_handle_t core)
+esp_err_t save_identity(fabric_core_handle_t core)
 {
     identity_blob blob = {
         .magic = kMagic,
@@ -38,17 +40,17 @@ esp_err_t core_store_identity(fabric_core_handle_t core)
         .fabric_id = core->fabric_id,
         .next_node_id = core->next_node_id,
     };
-    ESP_RETURN_ON_ERROR(nvs_set_blob(core->nvs, CORE_IDENTITY_KEY, &blob, sizeof(blob)), kTag, "store identity");
+    ESP_RETURN_ON_ERROR(nvs_set_blob(core->nvs, kIdentityKey, &blob, sizeof(blob)), kTag, "store identity");
     return nvs_commit(core->nvs);
 }
 
 } // namespace
 
-esp_err_t core_store_load(fabric_core_handle_t core)
+esp_err_t core::store::load(fabric_core_handle_t core)
 {
     identity_blob blob = {};
     size_t size = sizeof(blob);
-    esp_err_t error = nvs_get_blob(core->nvs, CORE_IDENTITY_KEY, &blob, &size);
+    esp_err_t error = nvs_get_blob(core->nvs, kIdentityKey, &blob, &size);
     if (error == ESP_ERR_NVS_NOT_FOUND) {
         do {
             esp_fill_random(&blob.controller_node_id, sizeof(blob.controller_node_id));
@@ -62,7 +64,7 @@ esp_err_t core_store_load(fabric_core_handle_t core)
         core->controller_node_id = blob.controller_node_id;
         core->fabric_id = blob.fabric_id;
         core->next_node_id = blob.next_node_id;
-        ESP_RETURN_ON_ERROR(core_store_identity(core), kTag, "create identity");
+        ESP_RETURN_ON_ERROR(save_identity(core), kTag, "create identity");
     } else {
         ESP_RETURN_ON_ERROR(error, kTag, "load identity");
         ESP_RETURN_ON_FALSE(size == sizeof(blob) && blob.magic == kMagic && blob.version == kVersion &&
@@ -75,47 +77,35 @@ esp_err_t core_store_load(fabric_core_handle_t core)
     }
 
     size = 0;
-    error = nvs_get_blob(core->nvs, CORE_NODE_IDS_KEY, nullptr, &size);
+    error = nvs_get_blob(core->nvs, kNodeIdsKey, nullptr, &size);
     if (error == ESP_ERR_NVS_NOT_FOUND) {
         return ESP_OK;
     }
     ESP_RETURN_ON_ERROR(error, kTag, "query nodes");
     ESP_RETURN_ON_FALSE(size % sizeof(uint64_t) == 0 && size / sizeof(uint64_t) <= core->config.max_nodes,
                         ESP_ERR_INVALID_SIZE, kTag, "invalid node list");
-    core->node_count = size / sizeof(uint64_t);
-    uint64_t *ids = static_cast<uint64_t *>(fabric_calloc(core->node_count, sizeof(uint64_t)));
-    ESP_RETURN_ON_FALSE(ids || core->node_count == 0, ESP_ERR_NO_MEM, kTag, "allocate node list");
-    error = nvs_get_blob(core->nvs, CORE_NODE_IDS_KEY, ids, &size);
+    error = nvs_get_blob(core->nvs, kNodeIdsKey, core->node_ids, &size);
     if (error == ESP_OK) {
-        for (size_t i = 0; i < core->node_count; ++i) {
-            core->nodes[i].node_id = ids[i];
-        }
+        core->node_count = size / sizeof(*core->node_ids);
     }
-    free(ids);
     return error;
 }
 
-esp_err_t core_store_nodes(fabric_core_handle_t core)
+esp_err_t core::store::save_nodes(fabric_core_handle_t core)
 {
-    uint64_t *ids = static_cast<uint64_t *>(fabric_calloc(core->node_count, sizeof(uint64_t)));
-    ESP_RETURN_ON_FALSE(ids || core->node_count == 0, ESP_ERR_NO_MEM, kTag, "allocate node list");
-    for (size_t i = 0; i < core->node_count; ++i) {
-        ids[i] = core->nodes[i].node_id;
-    }
     esp_err_t error = core->node_count
-        ? nvs_set_blob(core->nvs, CORE_NODE_IDS_KEY, ids, core->node_count * sizeof(uint64_t))
-        : nvs_erase_key(core->nvs, CORE_NODE_IDS_KEY);
-    free(ids);
+        ? nvs_set_blob(core->nvs, kNodeIdsKey, core->node_ids, core->node_count * sizeof(*core->node_ids))
+        : nvs_erase_key(core->nvs, kNodeIdsKey);
     if (error == ESP_ERR_NVS_NOT_FOUND && core->node_count == 0) {
         error = ESP_OK;
     }
     if (error == ESP_OK) {
-        error = core_store_identity(core);
+        error = save_identity(core);
     }
     return error;
 }
 
-esp_err_t core_store_erase(fabric_core_handle_t core)
+esp_err_t core::store::erase(fabric_core_handle_t core)
 {
     ESP_RETURN_ON_ERROR(nvs_erase_all(core->nvs), kTag, "erase core state");
     return nvs_commit(core->nvs);

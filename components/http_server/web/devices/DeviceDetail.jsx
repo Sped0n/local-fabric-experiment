@@ -1,11 +1,12 @@
 import { For, Show, createSignal } from "solid-js";
-import { deviceState, attempt, mcp, rules } from "../connection.js";
+import { matterNodes, deviceState, attempt, mcp, rules } from "../connection.js";
 import { DeviceActivity } from "../DeviceActivity.jsx";
 import { EndpointControls } from "./EndpointControls.jsx";
 import { deviceCommands } from "./commands.js";
 import { deviceType } from "./types/index.js";
 export function DeviceDetail(p) {
   const d = p.device,
+    node = () => matterNodes().find((n) => n.device_ids.includes(d.device_id)),
     state = () => deviceState[d.device_id],
     endpoints = () => state()?.endpoints ?? {};
   const commands = deviceCommands(d.device_id),
@@ -115,15 +116,18 @@ export function DeviceDetail(p) {
           </Show>
           <button
             class="danger"
+            disabled={!node()}
             onClick={() => {
-              if (
+              const owner = node();
+              if (owner &&
                 confirm(
-                  "Remove the underlying Matter node and all sibling devices?",
+                  `Remove Matter node ${owner.matter_node_id} and all its devices?`,
                 )
-              )
+              ) {
                 attempt(() =>
-                  mcp.call("device.remove", { device_id: d.device_id }),
+                  mcp.call("matter.node.remove", { matter_node_id: owner.matter_node_id }),
                 );
+              }
             }}
           >
             Remove node

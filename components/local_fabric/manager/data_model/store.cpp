@@ -11,6 +11,7 @@
 #include <cstring>
 
 namespace {
+constexpr char kStateKey[] = "state";
 
 constexpr uint32_t kStoreMagic = UINT32_C(0x4c464435); // LFD5
 constexpr uint16_t kStoreVersion = 5;
@@ -20,22 +21,23 @@ struct store_header {
     uint32_t magic;
     uint16_t version;
     uint16_t record_count;
-    fabric_manager_device_id_t next_device_id;
+    fabric_device_id_t next_device_id;
 };
 
 struct store_record {
-    fabric_manager_device_id_t device_id;
+    fabric_device_id_t device_id;
     uint64_t node_id;
     uint16_t root_endpoint_id;
     char type[MANAGER_DEVICE_TYPE_MAX];
-    char name[FABRIC_MANAGER_NAME_MAX];
-    char room[FABRIC_MANAGER_ROOM_MAX];
+    char name[FABRIC_DEVICE_NAME_MAX];
+    char room[FABRIC_DEVICE_ROOM_MAX];
 };
 
-bool valid_devices(const data_model::device *devices, size_t count, fabric_manager_device_id_t next_device_id)
+bool valid_devices(const data_model::device *devices, size_t count, fabric_device_id_t next_device_id)
 {
-    if (count > CONFIG_FABRIC_MANAGER_MAX_DEVICES || next_device_id == 0)
+    if (count > CONFIG_FABRIC_MANAGER_MAX_DEVICES || next_device_id == 0) {
         return false;
+    }
     for (size_t index = 0; index < count; ++index) {
         const auto &record = devices[index];
         if (record.id == 0 || record.id >= next_device_id || record.node_id == 0 || record.root_endpoint_id == 0 ||
@@ -77,7 +79,7 @@ void copy_to_record(const data_model::device &device, store_record &record)
 
 } // namespace
 
-esp_err_t data_model::store::load(fabric_manager_handle_t manager, data_model::device **out_devices,
+esp_err_t data_model::store::load(fabric_handle_t manager, data_model::device **out_devices,
                                   size_t *out_device_count)
 {
     ESP_RETURN_ON_FALSE(manager && out_devices && out_device_count, ESP_ERR_INVALID_ARG, kTag, "invalid load output");
@@ -85,7 +87,7 @@ esp_err_t data_model::store::load(fabric_manager_handle_t manager, data_model::d
     *out_device_count = 0;
 
     size_t size = 0;
-    esp_err_t error = nvs_get_blob(manager->nvs, MANAGER_NVS_KEY, nullptr, &size);
+    esp_err_t error = nvs_get_blob(manager->nvs, kStateKey, nullptr, &size);
     if (error == ESP_ERR_NVS_NOT_FOUND) {
         manager->next_device_id = 1;
         return ESP_OK;
@@ -97,7 +99,7 @@ esp_err_t data_model::store::load(fabric_manager_handle_t manager, data_model::d
 
     auto *bytes = static_cast<uint8_t *>(fabric_malloc(size));
     ESP_RETURN_ON_FALSE(bytes, ESP_ERR_NO_MEM, kTag, "allocate state");
-    error = nvs_get_blob(manager->nvs, MANAGER_NVS_KEY, bytes, &size);
+    error = nvs_get_blob(manager->nvs, kStateKey, bytes, &size);
     if (error != ESP_OK) {
         free(bytes);
         return error;
@@ -134,13 +136,14 @@ esp_err_t data_model::store::load(fabric_manager_handle_t manager, data_model::d
     return ESP_OK;
 }
 
-esp_err_t data_model::store::save(fabric_manager_handle_t manager, const data_model::device *devices,
-                                  size_t device_count, fabric_manager_device_id_t next_device_id)
+esp_err_t data_model::store::save(fabric_handle_t manager, const data_model::device *devices,
+                                  size_t device_count, fabric_device_id_t next_device_id)
 {
     ESP_RETURN_ON_FALSE(manager && (devices || device_count == 0) && device_count <= CONFIG_FABRIC_MANAGER_MAX_DEVICES,
                         ESP_ERR_INVALID_ARG, kTag, "invalid state");
-    if (!valid_devices(devices, device_count, next_device_id))
+    if (!valid_devices(devices, device_count, next_device_id)) {
         return ESP_ERR_INVALID_ARG;
+    }
     const size_t size = sizeof(store_header) + device_count * sizeof(store_record);
     auto *bytes = static_cast<uint8_t *>(fabric_calloc(1, size));
     ESP_RETURN_ON_FALSE(bytes, ESP_ERR_NO_MEM, kTag, "allocate state");
@@ -152,7 +155,7 @@ esp_err_t data_model::store::save(fabric_manager_handle_t manager, const data_mo
         copy_to_record(devices[i], record);
         memcpy(bytes + sizeof(header) + i * sizeof(record), &record, sizeof(record));
     }
-    esp_err_t error = nvs_set_blob(manager->nvs, MANAGER_NVS_KEY, bytes, size);
+    esp_err_t error = nvs_set_blob(manager->nvs, kStateKey, bytes, size);
     free(bytes);
     return error == ESP_OK ? nvs_commit(manager->nvs) : error;
 }

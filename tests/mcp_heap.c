@@ -81,8 +81,9 @@ static void measure(esp_http_client_handle_t client, const char *uri)
         cJSON *payload = cJSON_ParseWithOpts(text, NULL, true);
         assert(payload);
         uint32_t fingerprint = 2166136261u;
-        for (const uint8_t *p = (const uint8_t *)text; *p; ++p)
+        for (const uint8_t *p = (const uint8_t *)text; *p; ++p) {
             fingerprint = (fingerprint ^ *p) * 16777619u;
+        }
         cJSON_Delete(payload);
         cJSON_Delete(msg);
         if (i) {
@@ -90,10 +91,12 @@ static void measure(esp_http_client_handle_t client, const char *uri)
             sum_calls += calls - start_calls;
             sum_bytes += requested - start_bytes;
             sum_us += us;
-            if (start > low && start - low > peak)
+            if (start > low && start - low > peak) {
                 peak = start - low;
-            if (internal > internal_low && internal - internal_low > internal_peak)
+            }
+            if (internal > internal_low && internal - internal_low > internal_peak) {
                 internal_peak = internal - internal_low;
+            }
         }
         hash = fingerprint;
     }
@@ -101,10 +104,10 @@ static void measure(esp_http_client_handle_t client, const char *uri)
              sum_calls / 8, sum_bytes / 8, peak, internal_peak, (sum_us / 8), hash);
 }
 // Exercise the heap fallback for long request IDs and a tool reply with nested, escaped text.
-static void check_tool_reply(esp_http_client_handle_t client, fabric_manager_handle_t manager, uint32_t device)
+static void check_tool_reply(esp_http_client_handle_t client, fabric_handle_t manager, uint32_t device)
 {
     const char *name = "Office \"A\" \\ 光";
-    ESP_ERROR_CHECK(fabric_manager_set_device_identity(manager, device, name, "Office"));
+    ESP_ERROR_CHECK(fabric_device_identity_set(manager, device, name, "Office"));
     const char *id = "heap-check-0123456789abcdefghijklmnopqrstuvwxyz-0123456789abcdefghijklmnopqrstuvwxyz";
     char body[512];
     int size = snprintf(
@@ -135,18 +138,19 @@ static void check_tool_reply(esp_http_client_handle_t client, fabric_manager_han
 }
 
 static SemaphoreHandle_t finished;
-static void changed(fabric_automation_view_t view)
+static void changed(void *ctx, fabric_automation_view_t view)
 {
-    if (view == FABRIC_AUTOMATION_RUNS)
+    if (view == FABRIC_AUTOMATION_RUNS) {
         xSemaphoreGive(finished);
+    }
 }
 
-static void measure_rule(fabric_manager_handle_t manager, fabric_automation_t automation, uint32_t device,
-                         void (*report_pressure)(fabric_manager_handle_t, int16_t))
+static void measure_rule(fabric_handle_t manager, fabric_automation_handle_t automation, uint32_t device,
+                         void (*report_pressure)(fabric_handle_t, int16_t))
 {
     finished = xSemaphoreCreateBinary();
     assert(finished);
-    fabric_automation_set_changed_handler(automation, changed);
+    fabric_automation_listener_set(automation, changed, NULL);
     char def[480], why[100];
     snprintf(def, sizeof(def),
              "{\"enabled\":true,\"when\":{\"device\":%" PRIu32
@@ -154,8 +158,8 @@ static void measure_rule(fabric_manager_handle_t manager, fabric_automation_t au
              "matter.get_property(%" PRIu32
              ",1,'thermostat','local_temperature_c') then automation.call('record',{}) end\"}",
              device, device);
-    fabric_rule_version_t v;
-    ESP_ERROR_CHECK(fabric_automation_write(automation, (fabric_rule_version_t){0}, def, &v, why, sizeof(why)));
+    fabric_automation_rule_version_t v;
+    ESP_ERROR_CHECK(fabric_automation_rule_create(automation, def, &v, why, sizeof(why)));
     vTaskDelay(pdMS_TO_TICKS(100));
     measured_task = xTaskGetHandle("fabric_rules");
     assert(measured_task);
@@ -168,16 +172,17 @@ static void measure_rule(fabric_manager_handle_t manager, fabric_automation_t au
         assert(xSemaphoreTake(finished, pdMS_TO_TICKS(1500)));
         size_t low = heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM);
         ESP_ERROR_CHECK(heap_caps_monitor_local_minimum_free_size_stop());
-        if (before > low && before - low > peak)
+        if (before > low && before - low > peak) {
             peak = before - low;
+        }
     }
     ESP_LOGI("heap", "report to hook: eval_calls=%" PRIu32 " eval_bytes=%" PRIu32 " peak_psram=%zu", (calls - start_calls) / 8,
              (requested - start_bytes) / 8, peak);
     measured_task = NULL;
     char *json = NULL;
-    ESP_ERROR_CHECK(fabric_automation_runs(automation, 0, &json));
+    ESP_ERROR_CHECK(fabric_automation_run_list(automation, &json));
     cJSON *history = cJSON_Parse(json);
-    free(json);
+    fabric_json_free(json);
     const cJSON *rows = cJSON_GetObjectItem(history, "finished");
     for (uint32_t i = 0; i < 8; i++) {
         const cJSON *row = cJSON_GetArrayItem(rows, i);
@@ -185,16 +190,16 @@ static void measure_rule(fabric_manager_handle_t manager, fabric_automation_t au
                !strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(row, "outcome")), "completed"));
     }
     cJSON_Delete(history);
-    ESP_ERROR_CHECK(fabric_automation_write(automation, v, NULL, &v, why, sizeof(why)));
-    fabric_automation_set_changed_handler(automation, NULL);
+    ESP_ERROR_CHECK(fabric_automation_rule_remove(automation, v));
+    fabric_automation_listener_set(automation, NULL, NULL);
     vSemaphoreDelete(finished);
 }
-void mcp_heap_profile(fabric_manager_handle_t manager, fabric_automation_t automation, uint32_t device,
-                      void (*report_pressure)(fabric_manager_handle_t, int16_t))
+void mcp_heap_profile(fabric_handle_t manager, fabric_automation_handle_t automation, uint32_t device,
+                      void (*report_pressure)(fabric_handle_t, int16_t))
 {
     ESP_ERROR_CHECK(esp_netif_init());
     // This fixture only brings up loopback; no commissioning, Wi-Fi, or external peers.
-    ESP_ERROR_CHECK(fabric_http_start(NULL, manager, automation));
+    ESP_ERROR_CHECK(fabric_http_start(manager, automation));
     measured_task = xTaskGetHandle("httpd");
     assert(measured_task);
     esp_http_client_config_t config = {
@@ -202,7 +207,7 @@ void mcp_heap_profile(fabric_manager_handle_t manager, fabric_automation_t autom
     esp_http_client_handle_t client = esp_http_client_init(&config);
     assert(client);
     char auth[FABRIC_HTTP_AUTHORIZATION_SIZE];
-    fabric_http_copy_authorization(auth);
+    fabric_http_authorization_copy(auth);
     ESP_ERROR_CHECK(esp_http_client_set_header(client, "Authorization", auth));
     ESP_ERROR_CHECK(esp_http_client_set_header(client, "Content-Type", "application/json"));
     ESP_ERROR_CHECK(esp_http_client_set_header(client, "Mcp-Method", "resources/read"));
@@ -212,7 +217,9 @@ void mcp_heap_profile(fabric_manager_handle_t manager, fabric_automation_t autom
              "fabric://devices/%" PRIu32 "/endpoints/1/clusters/thermostat/properties/local_temperature_c", device);
     const char *uris[] = {"fabric://devices/metadata", "fabric://devices/state", property, "fabric://activity",
                           "fabric://automation/rules"};
-    for (uint32_t i = 0; i < sizeof(uris) / sizeof(*uris); i++) measure(client, uris[i]);
+    for (uint32_t i = 0; i < sizeof(uris) / sizeof(*uris); i++) {
+        measure(client, uris[i]);
+    }
     check_tool_reply(client, manager, device);
     ESP_ERROR_CHECK(esp_http_client_cleanup(client));
     measure_rule(manager, automation, device, report_pressure);
@@ -222,19 +229,22 @@ void mcp_heap_profile(fabric_manager_handle_t manager, fabric_automation_t autom
     size_t prefix = strlen(rule);
     memset(rule + prefix, 'x', 1500);
     strcpy(rule + prefix + 1500, "\"}");
-    fabric_rule_version_t versions[8];
+    fabric_automation_rule_version_t versions[8];
     char why[100];
     vTaskDelay(pdMS_TO_TICKS(100));
     size_t before = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
-    for (size_t i = 0; i < 8; ++i)
-        ESP_ERROR_CHECK(
-            fabric_automation_write(automation, (fabric_rule_version_t){0}, rule, &versions[i], why, sizeof(why)));
+    for (size_t i = 0; i < 8; ++i) {
+        ESP_ERROR_CHECK(fabric_automation_rule_create(automation, rule, &versions[i], why, sizeof(why)));
+    }
     vTaskDelay(pdMS_TO_TICKS(100));
     ESP_LOGI("heap", "8 disabled rules: retained PSRAM %" PRId64 " B",
              (int64_t)before - heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
-    for (size_t i = 0; i < 8; ++i)
-        ESP_ERROR_CHECK(fabric_automation_write(automation, versions[i], NULL, &versions[i], why, sizeof(why)));
+    for (size_t i = 0; i < 8; ++i) {
+        ESP_ERROR_CHECK(fabric_automation_rule_remove(automation, versions[i]));
+    }
     assert(calls > 0);
     ESP_LOGI("heap", "PASS: MCP heap profile");
-    for (;;) vTaskDelay(portMAX_DELAY); // Server callbacks still refer to the fixture on app_main's stack.
+    for (;;) {
+        vTaskDelay(portMAX_DELAY); // Server callbacks still refer to the fixture on app_main's stack.
+    }
 }

@@ -22,8 +22,9 @@ static_assert(sizeof(state) <= MANAGER_CLUSTER_STATE_MAX);
 
 CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader, data_model::cluster_state *storage)
 {
-    if (attribute_id != kOnOffAttributeId)
+    if (attribute_id != kOnOffAttributeId) {
         return CHIP_ERROR_NOT_FOUND;
+    }
     auto &current = *reinterpret_cast<state *>(storage->bytes);
     ReturnErrorOnFailure(chip::app::DataModel::Decode(reader, current.value));
     current.reported = true;
@@ -37,23 +38,26 @@ property_value property(const cluster_state &s, size_t)
 esp_err_t describe_actions(const cluster_state &, cJSON *actions)
 {
     cJSON *arguments = json::add_action(actions, "set");
-    if (!arguments)
+    if (!arguments) {
         return ESP_ERR_NO_MEM;
+    }
     return json::add_boolean_argument(arguments, "on");
 }
 
 esp_err_t invoke_action(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id,
                         const data_model::cluster_state *, const char *action, const cJSON *arguments,
-                        fabric_core_completion_cb_t completion_cb, void *user_ctx)
+                        fabric_completion_cb_t completion_cb, void *user_ctx)
 {
     if (!core || !action) {
         return ESP_ERR_INVALID_ARG;
     }
-    if (strcmp(action, "set"))
+    if (strcmp(action, "set")) {
         return ESP_ERR_NOT_FOUND;
+    }
     const cJSON *on = json::only(arguments, "on");
-    if (!cJSON_IsBool(on))
+    if (!cJSON_IsBool(on)) {
         return ESP_ERR_INVALID_ARG;
+    }
     const fabric_core_command_path_t path = {
         .endpoint = {.node_id = node_id, .endpoint_id = endpoint_id},
         .cluster_id = kClusterId,

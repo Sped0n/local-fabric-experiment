@@ -19,6 +19,7 @@ const [token, setToken] = createSignal(savedToken()),
   [notice, setNotice] = createSignal("");
 const [devices, setDevices] = createStore([]),
   [deviceState, setDeviceState] = createStore({}),
+  [matterNodes, setMatterNodes] = createSignal([]),
   [status, setStatus] = createSignal(null),
   [weather, setWeather] = createSignal(null),
   [deviceActivity, setDeviceActivity] = createSignal(null),
@@ -27,6 +28,7 @@ const [devices, setDevices] = createStore([]),
 
 const resources = {
   "fabric://status": setStatus,
+  "fabric://matter/nodes": setMatterNodes,
   "fabric://weather": setWeather,
   "fabric://devices/metadata": ({ devices }) =>
     setDevices(
@@ -45,7 +47,9 @@ const resources = {
 };
 
 function login(secret, remember) {
-  if (!secret) return;
+  if (!secret) {
+    return;
+  }
   try {
     (remember ? localStorage : sessionStorage).setItem(tokenKey, secret);
   } catch {
@@ -60,7 +64,9 @@ function clearToken(secret) {
   try {
     for (const storage of [sessionStorage, localStorage]) {
       // Another tab may already have saved the replacement token.
-      if (storage.getItem(tokenKey) === secret) storage.removeItem(tokenKey);
+      if (storage.getItem(tokenKey) === secret) {
+        storage.removeItem(tokenKey);
+      }
     }
   } catch {
     // With storage disabled, only the in-memory token needs clearing.
@@ -72,7 +78,9 @@ async function refreshStatus() {
   const previous = status();
   const client = mcp;
   const snapshot = await client.read("fabric://status");
-  if (token() && client === mcp && status() === previous) setStatus(snapshot);
+  if (token() && client === mcp && status() === previous) {
+    setStatus(snapshot);
+  }
 }
 
 async function attempt(fn) {
@@ -89,6 +97,7 @@ function connect() {
       setDevices(reconcile([]));
       setDeviceState(reconcile({}));
       setStatus(null);
+      setMatterNodes([]);
       setRules(null);
       setDeviceActivity(null);
       setWeather(null);
@@ -108,16 +117,24 @@ function connect() {
             Object.keys(resources),
             signal,
           )) {
-            if (initial) setLink("Live");
+            if (initial) {
+              setLink("Live");
+            }
             for (const uri of uris) {
-              if (!Object.hasOwn(resources, uri)) continue;
+              if (!Object.hasOwn(resources, uri)) {
+                continue;
+              }
               const snapshot = await client.read(uri);
-              if (signal.aborted) return;
+              if (signal.aborted) {
+                return;
+              }
               resources[uri](snapshot);
             }
           }
         } catch (e) {
-          if (signal.aborted) return;
+          if (signal.aborted) {
+            return;
+          }
           if (e.message.startsWith("401 ")) {
             clearToken(secret);
             setNotice("Token rejected. Use the current serial token.");
@@ -142,6 +159,7 @@ export {
   notice,
   setNotice,
   devices,
+  matterNodes,
   deviceState,
   deviceActivity,
   rules,

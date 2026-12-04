@@ -22,15 +22,16 @@ static esp_err_t script(httpd_req_t *r)
     httpd_resp_set_hdr(r, "Content-Encoding", "gzip");
     return httpd_resp_send(r, js_start, js_end - js_start);
 }
-esp_err_t fabric_http_web_start(httpd_handle_t server, fabric_manager_handle_t manager)
+esp_err_t fabric_http_web_start(httpd_handle_t server)
 {
     const httpd_uri_t routes[] = {{.uri = "/", .method = HTTP_GET, .handler = page},
                                   {.uri = "/ui.css", .method = HTTP_GET, .handler = stylesheet},
                                   {.uri = "/ui.js", .method = HTTP_GET, .handler = script}};
     for (size_t i = 0; i < sizeof(routes) / sizeof(routes[0]); i++) {
         esp_err_t err = httpd_register_uri_handler(server, &routes[i]);
-        if (err != ESP_OK)
+        if (err != ESP_OK) {
             return err;
+        }
     }
     return ESP_OK;
 }

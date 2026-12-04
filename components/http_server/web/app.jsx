@@ -1,11 +1,12 @@
 import { render } from "@solidjs/web";
-import { Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createMemo, createSignal } from "solid-js";
 import {
   attempt,
   clearToken,
   connect,
   link,
   login,
+  matterNodes,
   mcp,
   notice,
   rules,
@@ -83,8 +84,9 @@ function SettingsPage(p) {
       !confirm(
         "Replace this board’s access token? Every client will be disconnected.",
       )
-    )
+    ) {
       return;
+    }
     setRotating(true);
     const secret = token();
     try {
@@ -93,7 +95,9 @@ function SettingsPage(p) {
         cache: "no-store",
         headers: { Authorization: "Bearer " + secret },
       });
-      if (!res.ok) throw Error(res.status + " " + (await res.text()));
+      if (!res.ok) {
+        throw Error(res.status + " " + (await res.text()));
+      }
       p.onReplace(await res.text());
       clearToken(secret);
     } finally {
@@ -122,7 +126,7 @@ function Commissioning() {
       setMessage(
         action === "commission.start"
           ? "Pairing requested."
-          : "Cancellation requested.",
+          : action === "matter.node.remove" ? "Removal requested." : "Cancellation requested.",
       );
     } catch (e) {
       setMessage(e.message);
@@ -154,6 +158,19 @@ function Commissioning() {
       </form>
       <output>{message()}</output>
       <p>Board membership: {status()?.membership ?? "—"}</p>
+      <Show when={matterNodes().length}>
+        <h2>Matter nodes</h2>
+        <For each={matterNodes()}>{(node) => (
+          <div class="device-tools">
+            <span>{node.matter_node_id} · {node.device_ids.length} {node.device_ids.length === 1 ? "device" : "devices"}</span>
+            <button class="danger" disabled={status()?.membership === "pending"} onClick={() => {
+              if (confirm(`Remove Matter node ${node.matter_node_id} and all its devices?`)) {
+                submit("matter.node.remove", { matter_node_id: node.matter_node_id });
+              }
+            }}>Remove node</button>
+          </div>
+        )}</For>
+      </Show>
     </section>
   );
 }

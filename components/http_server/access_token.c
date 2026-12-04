@@ -9,7 +9,7 @@
 static portMUX_TYPE token_lock = portMUX_INITIALIZER_UNLOCKED;
 static char current[FABRIC_HTTP_AUTHORIZATION_SIZE];
 
-void fabric_http_copy_authorization(char out[FABRIC_HTTP_AUTHORIZATION_SIZE])
+void fabric_http_authorization_copy(char out[FABRIC_HTTP_AUTHORIZATION_SIZE])
 {
     portENTER_CRITICAL(&token_lock);
     memcpy(out, current, sizeof(current));
@@ -21,23 +21,27 @@ static esp_err_t load_or_rotate(bool rotate)
     uint8_t bytes[16];
     nvs_handle_t store;
     esp_err_t err = nvs_open("fabric_http", NVS_READWRITE, &store);
-    if (err != ESP_OK)
+    if (err != ESP_OK) {
         return err;
+    }
     size_t length = sizeof(bytes);
     if (!rotate) {
         err = nvs_get_blob(store, "token", bytes, &length);
-        if (err == ESP_OK && length != sizeof(bytes))
+        if (err == ESP_OK && length != sizeof(bytes)) {
             err = ESP_ERR_INVALID_SIZE;
+        }
     }
     if (rotate || err == ESP_ERR_NVS_NOT_FOUND) {
         esp_fill_random(bytes, sizeof(bytes));
         err = nvs_set_blob(store, "token", bytes, sizeof(bytes));
-        if (err == ESP_OK)
+        if (err == ESP_OK) {
             err = nvs_commit(store);
+        }
     }
     nvs_close(store);
-    if (err != ESP_OK)
+    if (err != ESP_OK) {
         return err;
+    }
 
     static const char hex[] = "0123456789abcdef";
     char next[FABRIC_HTTP_AUTHORIZATION_SIZE] = "Bearer ";
@@ -58,9 +62,12 @@ bool fabric_http_authorized(httpd_req_t *req)
         httpd_req_get_hdr_value_str(req, "Authorization", value, sizeof(value)) == ESP_OK) {
         uint8_t diff = 0;
         // Both buffers are fixed length; don't stop at the first incorrect byte.
-        for (size_t i = 0; i < sizeof(value) - 1; i++) diff |= (uint8_t)value[i] ^ (uint8_t)current[i];
-        if (!diff)
+        for (size_t i = 0; i < sizeof(value) - 1; i++) {
+            diff |= (uint8_t)value[i] ^ (uint8_t)current[i];
+        }
+        if (!diff) {
             return true;
+        }
     }
     httpd_resp_set_hdr(req, "WWW-Authenticate", "Bearer realm=\"Local Fabric\"");
     httpd_resp_set_status(req, "401 Unauthorized");
@@ -70,8 +77,9 @@ bool fabric_http_authorized(httpd_req_t *req)
 
 bool fabric_http_origin_ok(httpd_req_t *r)
 {
-    if (!httpd_req_get_hdr_value_len(r, "Origin"))
+    if (!httpd_req_get_hdr_value_len(r, "Origin")) {
         return true;
+    }
     char origin[128], host[112];
     return httpd_req_get_hdr_value_str(r, "Origin", origin, sizeof(origin)) == ESP_OK &&
         httpd_req_get_hdr_value_str(r, "Host", host, sizeof(host)) == ESP_OK && !strncmp(origin, "http://", 7) &&
@@ -80,15 +88,19 @@ bool fabric_http_origin_ok(httpd_req_t *r)
 
 static esp_err_t rotate_token(httpd_req_t *req)
 {
-    if (!fabric_http_origin_ok(req))
+    if (!fabric_http_origin_ok(req)) {
         return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "invalid Origin");
-    if (!fabric_http_authorized(req))
+    }
+    if (!fabric_http_authorized(req)) {
         return ESP_OK;
-    if (req->content_len)
+    }
+    if (req->content_len) {
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "expected an empty body");
+    }
     esp_err_t err = load_or_rotate(true);
-    if (err != ESP_OK)
+    if (err != ESP_OK) {
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "token was not committed");
+    }
     fabric_http_revoke_streams();
     httpd_resp_set_type(req, "text/plain");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");

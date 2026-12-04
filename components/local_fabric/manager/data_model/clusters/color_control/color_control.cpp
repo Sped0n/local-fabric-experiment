@@ -177,8 +177,9 @@ hsv xy_to_hsv(const state &color)
     }
     const double x = color.current_x / 65536.0;
     const double y = color.current_y / 65536.0;
-    if (x < 0.0 || y <= 0.0 || x + y > 1.0)
+    if (x < 0.0 || y <= 0.0 || x + y > 1.0) {
         return {};
+    }
     const double cie_x = x / y;
     const double cie_y = 1.0;
     const double cie_z = (1.0 - x - y) / y;
@@ -188,8 +189,9 @@ hsv xy_to_hsv(const state &color)
     // XY contains chromaticity, not luminance. Normalize before converting
     // to sRGB so the arbitrary Y=1 does not clip channels and distort HSV.
     const double maximum_linear = std::max({linear_red, linear_green, linear_blue});
-    if (maximum_linear <= 0.0)
+    if (maximum_linear <= 0.0) {
         return {};
+    }
     const double red = linear_to_srgb(std::clamp(linear_red / maximum_linear, 0.0, 1.0));
     const double green = linear_to_srgb(std::clamp(linear_green / maximum_linear, 0.0, 1.0));
     const double blue = linear_to_srgb(std::clamp(linear_blue / maximum_linear, 0.0, 1.0));
@@ -198,14 +200,16 @@ hsv xy_to_hsv(const state &color)
     const double delta = maximum - minimum;
     double hue = 0.0;
     if (delta > 0.0) {
-        if (maximum == red)
+        if (maximum == red) {
             hue = 60.0 * std::fmod((green - blue) / delta, 6.0);
-        else if (maximum == green)
+        } else if (maximum == green) {
             hue = 60.0 * ((blue - red) / delta + 2.0);
-        else
+        } else {
             hue = 60.0 * ((red - green) / delta + 4.0);
-        if (hue < 0.0)
+        }
+        if (hue < 0.0) {
             hue += 360.0;
+        }
     }
     return {.hue_degrees = hue, .saturation_percent = maximum == 0.0 ? 0.0 : delta / maximum * 100.0, .valid = true};
 }
@@ -253,8 +257,9 @@ bool hsv_to_xy(uint32_t hue_degrees, uint32_t saturation_percent, uint16_t *out_
     const double cie_y = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
     const double cie_z = 0.0193 * red + 0.1192 * green + 0.9505 * blue;
     const double sum = cie_x + cie_y + cie_z;
-    if (sum <= 0.0)
+    if (sum <= 0.0) {
         return false;
+    }
     *out_x = static_cast<uint16_t>(std::clamp(std::lround(cie_x / sum * 65536.0), 0L, 0xfeffL));
     *out_y = static_cast<uint16_t>(std::clamp(std::lround(cie_y / sum * 65536.0), 0L, 0xfeffL));
     return true;
@@ -265,8 +270,9 @@ hsv current_hsv(const state &color)
     const bool xy_selected = (color.valid & VALID_MODE) != 0 && color.color_mode == kXyMode;
     if (xy_selected) {
         const hsv converted = xy_to_hsv(color);
-        if (converted.valid)
+        if (converted.valid) {
             return converted;
+        }
     }
     if ((color.valid & (VALID_HUE | VALID_SATURATION)) == (VALID_HUE | VALID_SATURATION)) {
         return {.hue_degrees = static_cast<double>(hue_to_degrees(color.current_hue)),
@@ -296,7 +302,7 @@ void temperature_bounds(const state &color, uint32_t *out_minimum, uint32_t *out
 }
 
 esp_err_t submit_command(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id, uint32_t command_id,
-                         const char *command_json, fabric_core_completion_cb_t completion_cb, void *user_ctx)
+                         const char *command_json, fabric_completion_cb_t completion_cb, void *user_ctx)
 {
     const fabric_core_command_path_t path = {
         .endpoint = {.node_id = node_id, .endpoint_id = endpoint_id},
@@ -307,7 +313,7 @@ esp_err_t submit_command(fabric_core_handle_t core, uint64_t node_id, uint16_t e
 }
 
 esp_err_t invoke_color(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id, const cJSON *arguments,
-                       const void *storage, fabric_core_completion_cb_t completion_cb, void *user_ctx)
+                       const void *storage, fabric_completion_cb_t completion_cb, void *user_ctx)
 {
     if (!core || !storage || !cJSON_IsObject(arguments) || cJSON_GetArraySize(arguments) != 2) {
         return ESP_ERR_INVALID_ARG;
@@ -353,7 +359,7 @@ esp_err_t invoke_color(fabric_core_handle_t core, uint64_t node_id, uint16_t end
 }
 
 esp_err_t invoke_temperature(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id, const cJSON *arguments,
-                             const void *storage, fabric_core_completion_cb_t completion_cb, void *user_ctx)
+                             const void *storage, fabric_completion_cb_t completion_cb, void *user_ctx)
 {
     if (!core || !storage) {
         return ESP_ERR_INVALID_ARG;
@@ -383,8 +389,9 @@ property_value property(const cluster_state &storage, size_t i)
 {
     const auto &s = *reinterpret_cast<const state *>(storage.bytes);
     if (i < 2) {
-        if (!supports_hsv(&s))
+        if (!supports_hsv(&s)) {
             return {};
+        }
         const auto hsv = current_hsv(s);
         return {.name = i ? "saturation_percent" : "hue_degrees",
                 .unit = i ? "percent" : "degrees",
@@ -392,8 +399,9 @@ property_value property(const cluster_state &storage, size_t i)
                 .number = std::round(i ? hsv.saturation_percent : hsv.hue_degrees),
                 .action_max = i ? 100.0 : 359.0};
     }
-    if (!supports_temperature(&s))
+    if (!supports_temperature(&s)) {
         return {};
+    }
     uint32_t low, high;
     temperature_bounds(s, &low, &high);
     bool known = s.valid & VALID_TEMPERATURE;
@@ -413,12 +421,15 @@ esp_err_t describe_actions(const cluster_state &storage, cJSON *actions)
     cJSON *args = nullptr;
     for (uint32_t i = 0; i < 3; i++) {
         auto v = property(storage, i);
-        if (!v.name)
+        if (!v.name) {
             continue;
-        if (i != 1)
+        }
+        if (i != 1) {
             args = json::add_action(actions, i == 0 ? "set_color" : "set_color_temperature");
-        if (!args)
+        }
+        if (!args) {
             return ESP_ERR_NO_MEM;
+        }
         ESP_RETURN_ON_ERROR(json::add_integer_argument(args, v.name, v.action_min, v.action_max, v.unit),
                             "color_control", "encode argument");
     }
@@ -426,10 +437,11 @@ esp_err_t describe_actions(const cluster_state &storage, cJSON *actions)
 }
 esp_err_t invoke_action(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id,
                         const data_model::cluster_state *storage, const char *action, const cJSON *arguments,
-                        fabric_core_completion_cb_t completion_cb, void *user_ctx)
+                        fabric_completion_cb_t completion_cb, void *user_ctx)
 {
-    if (!action)
+    if (!action) {
         return ESP_ERR_INVALID_ARG;
+    }
     if (!strcmp(action, "set_color")) {
         return invoke_color(core, node_id, endpoint_id, arguments, storage->bytes, completion_cb, user_ctx);
     }

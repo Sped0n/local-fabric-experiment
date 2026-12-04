@@ -16,7 +16,7 @@ static esp_err_t enqueue_note(void *ctx, const char *args)
     // The event loop copies the payload. A full queue fails the rule step immediately.
     return esp_event_post(DEMO_NOTE, 0, args, strlen(args) + 1, 0);
 }
-esp_err_t demo_start_automation(fabric_manager_handle_t manager, fabric_automation_t *out)
+esp_err_t demo_start_automation(fabric_handle_t fabric, fabric_automation_handle_t *out)
 {
     static const fabric_automation_arg_t fields[] = {{"text", FABRIC_AUTOMATION_ARG_STRING}};
     static const fabric_automation_hook_t hooks[] = {{.name = "demo.enqueue_note",
@@ -25,9 +25,10 @@ esp_err_t demo_start_automation(fabric_manager_handle_t manager, fabric_automati
                                                      .argument_count = 1,
                                                      .try_enqueue = enqueue_note}};
     esp_err_t err = esp_event_handler_register(DEMO_NOTE, 0, log_note, NULL);
-    if (err != ESP_OK)
+    if (err != ESP_OK) {
         return err;
-    err = fabric_automation_init(manager, hooks, 1, out);
+    }
+    err = fabric_automation_init(fabric, hooks, 1, out);
     if (err != ESP_OK) {
         esp_event_handler_unregister(DEMO_NOTE, 0, log_note);
         return err;
@@ -40,7 +41,8 @@ esp_err_t demo_start_automation(fabric_manager_handle_t manager, fabric_automati
         config.wait_for_sync = false;
         err = esp_netif_sntp_init(&config);
     }
-    if (err != ESP_OK)
+    if (err != ESP_OK) {
         ESP_LOGW("demo", "Rule clock unavailable: %s", esp_err_to_name(err));
+    }
     return ESP_OK;
 }

@@ -22,7 +22,11 @@ Device presentations live in `components/http_server/web/devices/types/`. To add
 
 The UI is embedded in the firmware. For frontend changes, run `pnpm install --frozen-lockfile && pnpm run build` in `components/http_server/web` and rebuild the firmware. Firmware builds consume `ui.js.gz` and `ui.css.gz`; Vite compiles SolidJS and Tailwind on the host. No CDN or on-board compiler is required.
 
-A Matter factory reset does not erase Local Fabric’s NVS namespaces: `lf_core` (controller identity and node list), `lf_dmgr` (device IDs, names, rooms), or `automation` on the `rules` partition. Conversely, `fabric_core_factory_reset()` erases only `lf_core`, not the Matter fabric. Neither is a full reset of this demo.
+A Matter factory reset does not erase Local Fabric’s NVS namespaces: `lf_core` (controller identity and node list), `lf_dmgr` (device IDs, names, rooms), or `automation` on the `rules` partition. There is no public Local Fabric factory-reset operation.
+
+## C API
+
+Use [fabric.h](components/local_fabric/include/fabric.h) to initialize one fabric handle. The `fabric_matter_*` group commissions and removes Matter nodes; `fabric_device_*` operates on stable logical device IDs. [fabric_automation.h](components/local_fabric/include/fabric_automation.h) adds optional rules, registered hooks, weather, and run history. Deinitialize automation before the fabric. An accepted request delivers one completion callback if supplied; immediate rejection delivers none. Use `fabric_json_free()` for owned JSON text and `cJSON_Delete()` for a property descriptor.
 
 ## HTTP and MCP
 
@@ -45,7 +49,7 @@ fabric tools/call {"name":"device.set_identity","arguments":{"device_id":7,"name
 fabric tools/call {"name":"device.action","arguments":{"device_id":1,"endpoint_id":1,"cluster":"on_off","action":"set","arguments":{"on":true}}}
 ```
 
-Use IDs and capabilities actually reported by the board. `accepted` means admitted, not completed: inspect `fabric://status` for the terminal operation result and `fabric://devices/state` for what was observed. Renaming or moving a device invalidates only metadata after persistence; an unchanged save sends nothing. Live reports do not wake metadata subscribers. Adding or removing a device invalidates both resources. A room is a label (empty clears it), never part of the addressing scheme. Removing a logical device removes its whole native node, including siblings. Core membership, CHIP credentials, and Manager identity are separate durable stores, not a power-loss-atomic transaction.
+Use IDs and capabilities actually reported by the board. `accepted` means admitted, not completed: inspect `fabric://status` for the terminal operation result and `fabric://devices/state` for what was observed. Renaming or moving a device invalidates only metadata after persistence; an unchanged save sends nothing. Live reports do not wake metadata subscribers. Adding or removing a device invalidates both resources. A room is a label (empty clears it), never part of the addressing scheme. Read `fabric://matter/nodes` for membership, including nodes with no discovered devices. Each row maps a compact hexadecimal `matter_node_id` string (such as `"0x29"`) to its numeric `device_ids`. `matter.node.remove` takes that node ID and removes the whole node, including siblings; failed unpairing retains local membership. Core membership, CHIP credentials, and Manager identity are separate durable stores, not a power-loss-atomic transaction.
 
 ## Rules
 

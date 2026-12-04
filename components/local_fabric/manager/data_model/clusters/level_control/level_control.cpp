@@ -29,8 +29,9 @@ static_assert(sizeof(state) <= MANAGER_CLUSTER_STATE_MAX);
 
 CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader, data_model::cluster_state *storage)
 {
-    if (attribute_id != kCurrentLevelAttributeId)
+    if (attribute_id != kCurrentLevelAttributeId) {
         return CHIP_ERROR_NOT_FOUND;
+    }
     chip::app::DataModel::Nullable<uint8_t> level;
     ReturnErrorOnFailure(chip::app::DataModel::Decode(reader, level));
     VerifyOrReturnError(level.IsNull() || (level.Value() >= 1 && level.Value() <= 254), CHIP_ERROR_INVALID_ARGUMENT);
@@ -55,20 +56,22 @@ esp_err_t describe_property(const cluster_state &, size_t, const property_value 
 esp_err_t describe_actions(const cluster_state &, cJSON *actions)
 {
     cJSON *arguments = json::add_action(actions, "set_level");
-    if (!arguments)
+    if (!arguments) {
         return ESP_ERR_NO_MEM;
+    }
     return json::add_integer_argument(arguments, "level_percent", 1, 100, "percent");
 }
 
 esp_err_t invoke_action(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id,
                         const data_model::cluster_state *, const char *action, const cJSON *arguments,
-                        fabric_core_completion_cb_t completion_cb, void *user_ctx)
+                        fabric_completion_cb_t completion_cb, void *user_ctx)
 {
     if (!core || !action) {
         return ESP_ERR_INVALID_ARG;
     }
-    if (strcmp(action, "set_level"))
+    if (strcmp(action, "set_level")) {
         return ESP_ERR_NOT_FOUND;
+    }
     int64_t percent = 0;
     if (!json::integer(json::only(arguments, "level_percent"), 1, 100, &percent)) {
         return ESP_ERR_INVALID_ARG;

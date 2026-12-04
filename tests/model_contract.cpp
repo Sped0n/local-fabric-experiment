@@ -10,6 +10,7 @@
 #endif
 #include "esp_event.h"
 #include "esp_netif_sntp.h"
+#include "esp_netif.h"
 #include "nvs_flash.h"
 #include <app-common/zap-generated/cluster-objects.h>
 #include <app/data-model/List.h>
@@ -20,6 +21,7 @@
 #include <ctime>
 #include <sys/time.h>
 #include "../examples/demo/main/json_memory.h"
+#include "core/core.h" // Stopped Core fixture.
 #include "manager/manager.h"
 #include "manager/properties.h"
 #include "private/json.h"
@@ -30,6 +32,31 @@ namespace {
 constexpr uint64_t node = 41;
 constexpr uint16_t endpoint = 1;
 constexpr uint32_t pressure = 0x0403;
+
+void test_core_membership_storage()
+{
+    fabric_core fixture{};
+    uint64_t stored[2]{};
+    fixture.config.max_nodes = 2;
+    fixture.node_ids = stored;
+    ESP_ERROR_CHECK(nvs_open("core_test", NVS_READWRITE, &fixture.nvs));
+    // Existing firmware writes a packed array of uint64_t under this key.
+    const uint64_t previous[] = {17, UINT64_C(0x100000002)};
+    ESP_ERROR_CHECK(nvs_set_blob(fixture.nvs, "nodes", previous, sizeof(previous)));
+    ESP_ERROR_CHECK(nvs_commit(fixture.nvs));
+    ESP_ERROR_CHECK(core::store::load(&fixture));
+    assert(fixture.node_count == 2 && !memcmp(stored, previous, sizeof(previous)));
+    stored[0] = stored[1];
+    --fixture.node_count;
+    ESP_ERROR_CHECK(core::store::save_nodes(&fixture));
+    size_t size = sizeof(stored);
+    ESP_ERROR_CHECK(nvs_get_blob(fixture.nvs, "nodes", stored, &size));
+    assert(size == sizeof(uint64_t) && stored[0] == previous[1]);
+    fixture.node_count = 0;
+    ESP_ERROR_CHECK(core::store::save_nodes(&fixture));
+    assert(nvs_get_blob(fixture.nvs, "nodes", nullptr, &size) == ESP_ERR_NVS_NOT_FOUND);
+    nvs_close(fixture.nvs);
+}
 
 void test_rvc_mode_tags()
 {
@@ -69,7 +96,9 @@ void test_rvc_mode_tags()
         const auto *reported = cJSON_GetObjectItem(choice, "tags");
         const char *expected[] = {id == 0x54 ? "cleaning" : "vacuum", "quiet", "0x1234", "0xfff1:0x4001"};
         assert(cJSON_GetArraySize(reported) == 4);
-        for (int32_t i = 0; i < 4; ++i) assert(!strcmp(cJSON_GetStringValue(cJSON_GetArrayItem(reported, i)), expected[i]));
+        for (int32_t i = 0; i < 4; ++i) {
+            assert(!strcmp(cJSON_GetStringValue(cJSON_GetArrayItem(reported, i)), expected[i]));
+        }
         reported = cJSON_GetObjectItem(cJSON_GetArrayItem(choices, 1), "tags");
         assert(cJSON_IsArray(reported) && !cJSON_GetArraySize(reported));
         cJSON_Delete(actions);
@@ -78,7 +107,7 @@ void test_rvc_mode_tags()
     ESP_LOGI("contract", "PASS: RVC mode tags");
 }
 
-void emit(fabric_manager *manager, uint32_t cluster, uint32_t attribute, bool list, int16_t value,
+void emit(fabric_runtime *manager, uint32_t cluster, uint32_t attribute, bool list, int16_t value,
           uint16_t endpoint_id = endpoint, uint64_t node_id = node)
 {
     uint8_t bytes[32];
@@ -107,10 +136,10 @@ void emit(fabric_manager *manager, uint32_t cluster, uint32_t attribute, bool li
     chip::TLV::TLVReader reader;
     reader.Init(bytes, writer.GetLengthWritten());
     assert(reader.Next() == CHIP_NO_ERROR);
-    core_attribute_report report = {{{node_id, endpoint_id}, cluster, attribute}, &reader, CHIP_NO_ERROR};
+    core::listener::attribute_report report = {{{node_id, endpoint_id}, cluster, attribute}, &reader, CHIP_NO_ERROR};
     data_model::attribute_reported(nullptr, &report, manager);
 }
-void report_list(fabric_manager &manager, uint32_t cluster, uint32_t attr, std::span<const uint32_t> ids)
+void report_list(fabric_runtime &manager, uint32_t cluster, uint32_t attr, std::span<const uint32_t> ids)
 {
     uint8_t bytes[256];
     chip::TLV::TLVWriter writer;
@@ -121,10 +150,10 @@ void report_list(fabric_manager &manager, uint32_t cluster, uint32_t attr, std::
     chip::TLV::TLVReader reader;
     reader.Init(bytes, writer.GetLengthWritten());
     assert(reader.Next() == CHIP_NO_ERROR);
-    core_attribute_report input = {{{node, endpoint}, cluster, attr}, &reader, CHIP_NO_ERROR};
+    core::listener::attribute_report input = {{{node, endpoint}, cluster, attr}, &reader, CHIP_NO_ERROR};
     data_model::attribute_reported(nullptr, &input, &manager);
 }
-void report_name(fabric_manager &manager, const char *name)
+void report_name(fabric_runtime &manager, const char *name)
 {
     using Tag = chip::app::Clusters::Descriptor::Structs::SemanticTagStruct::Type;
     const Tag tags[] = {{.label = chip::MakeOptional(chip::app::DataModel::Nullable<chip::CharSpan>(
@@ -137,10 +166,10 @@ void report_name(fabric_manager &manager, const char *name)
     chip::TLV::TLVReader reader;
     reader.Init(bytes, writer.GetLengthWritten());
     assert(reader.Next() == CHIP_NO_ERROR);
-    core_attribute_report input = {{{node, endpoint}, 0x001d, 4}, &reader, CHIP_NO_ERROR};
+    core::listener::attribute_report input = {{{node, endpoint}, 0x001d, 4}, &reader, CHIP_NO_ERROR};
     data_model::attribute_reported(nullptr, &input, &manager);
 }
-void update(fabric_manager *manager, int16_t value, bool initial = false, esp_err_t outcome = ESP_OK)
+void update(fabric_runtime *manager, int16_t value, bool initial = false, esp_err_t outcome = ESP_OK)
 {
     data_model::report_begin(nullptr, node, initial, manager);
     if (initial) {
@@ -157,7 +186,7 @@ void update(fabric_manager *manager, int16_t value, bool initial = false, esp_er
 }
 
 // Start with two siblings on the old node and one live endpoint on a retained node.
-void test_directory_reconciliation(fabric_manager *manager)
+void test_directory_reconciliation(fabric_runtime *manager)
 {
     constexpr uint64_t retained = node + 1;
     data_model::report_begin(nullptr, retained, true, manager);
@@ -169,17 +198,35 @@ void test_directory_reconciliation(fabric_manager *manager)
     assert(set.device_count == 3 && set.devices[2].node_id == retained);
     const auto id = set.devices[2].id;
     const auto next = manager->next_device_id;
-    ESP_ERROR_CHECK(fabric_manager_set_device_identity(manager, id, "Keep", "Office"));
-    const core_node membership[] = {{.node_id = retained}};
+    ESP_ERROR_CHECK(fabric_device_identity_set(manager, id, "Keep", "Office"));
+    uint64_t nodes[] = {node, retained, UINT64_C(0x123456789abcdef0)};
+    fabric_core membership_core{};
+    manager->core = &membership_core;
+    manager->core->node_ids = nodes;
+    manager->core->node_count = std::size(nodes);
+    char *mapping = nullptr;
+    ESP_ERROR_CHECK(fabric_matter_node_list(manager, &mapping));
+    char expected[200];
+    snprintf(expected, sizeof(expected), "[{\"matter_node_id\":\"0x29\",\"device_ids\":[%" PRIu32 ",%" PRIu32 "]},"
+             "{\"matter_node_id\":\"0x2a\",\"device_ids\":[%" PRIu32 "]},"
+             "{\"matter_node_id\":\"0x123456789abcdef0\",\"device_ids\":[]}]",
+             set.devices[0].id, set.devices[1].id, id);
+    assert(!strcmp(mapping, expected));
+    fabric_json_free(mapping);
+    bool completed = false;
+    assert(fabric_matter_node_remove(manager, 0x99, [](void *ctx, esp_err_t) { *static_cast<bool *>(ctx) = true; },
+                                    &completed) == ESP_ERR_NOT_FOUND && !completed);
+    manager->core = nullptr;
+    const uint64_t membership[] = {retained};
     const auto nvs = manager->nvs;
     manager->nvs = 0;
-    assert(data_model::node_set_changed(membership, 1, manager) == ESP_ERR_NVS_INVALID_HANDLE);
+    assert(data_model::node_set_changed(membership, manager) == ESP_ERR_NVS_INVALID_HANDLE);
     assert(set.device_count == 1 && set.devices[0].id == id && set.devices[0].first_endpoint == 0);
     assert(set.endpoint_count == 1 && set.endpoints[0].device_index == 0 && set.endpoints[0].first_cluster == 0);
     fabric_property_path_t path = {
         .device = id, .endpoint = endpoint, .cluster = "pressure_measurement", .property = "pressure_hpa"};
     cJSON *property = nullptr;
-    ESP_ERROR_CHECK(fabric_manager_property(manager, &path, &property));
+    ESP_ERROR_CHECK(fabric_device_property_read(manager, &path, &property));
     assert(cJSON_GetNumberValue(cJSON_GetObjectItem(property, "value")) == 1020);
     cJSON_Delete(property);
     manager->nvs = nvs;
@@ -189,15 +236,15 @@ void test_directory_reconciliation(fabric_manager *manager)
     assert(set.device_count == 3 && reinterpret_cast<uintptr_t>(set.devices) % alignof(data_model::device) == 0);
     manager->identity_save_pending = false;
     manager->nvs = 0;
-    assert(data_model::node_set_changed(membership, 1, manager) == ESP_ERR_NVS_INVALID_HANDLE);
+    assert(data_model::node_set_changed(membership, manager) == ESP_ERR_NVS_INVALID_HANDLE);
     assert(set.device_count == 1 && !strcmp(set.devices[0].name, "Keep"));
     manager->nvs = nvs;
-    ESP_ERROR_CHECK(data_model::node_set_changed(membership, 1, manager)); // Retry with membership unchanged.
+    ESP_ERROR_CHECK(data_model::node_set_changed(membership, manager)); // Retry with membership unchanged.
     data_model::model::free(&set);
     ESP_ERROR_CHECK(data_model::store::load(manager, &set.devices, &set.device_count));
     assert(set.device_count == 1 && set.devices[0].id == id && !strcmp(set.devices[0].room, "Office") &&
            manager->next_device_id == next);
-    ESP_ERROR_CHECK(data_model::node_set_changed(nullptr, 0, manager));
+    ESP_ERROR_CHECK(data_model::node_set_changed({}, manager));
     assert(!set.device_count && manager->next_device_id == next);
 }
 
@@ -214,17 +261,20 @@ static void *test_json_alloc(size_t bytes)
 }
 // Hold an accepted command at the adapter boundary. No hardware timing assumptions: the test decides
 // when submission returns and when the old reply arrives, including an inline callback.
-fabric_rule_version_t versions[2]{};
-esp_err_t write_rule(fabric_automation_t service, uint32_t fixture, const char *body, char *msg, size_t size)
+fabric_automation_rule_version_t versions[2]{};
+esp_err_t write_rule(fabric_automation_handle_t service, uint32_t fixture, const char *body, char *msg, size_t size)
 {
     auto &version = versions[fixture - 1];
-    fabric_rule_version_t saved{};
-    esp_err_t err = fabric_automation_write(service, version, body, &saved, msg, size);
-    if (err == ESP_OK)
-        version = body ? saved : fabric_rule_version_t{};
+    fabric_automation_rule_version_t saved{};
+    esp_err_t err = !body ? fabric_automation_rule_remove(service, version)
+        : version.id ? fabric_automation_rule_update(service, version, body, &saved, msg, size)
+                     : fabric_automation_rule_create(service, body, &saved, msg, size);
+    if (err == ESP_OK) {
+        version = body ? saved : fabric_automation_rule_version_t{};
+    }
     return err;
 }
-void test_inflight_edit(fabric_manager *manager, fabric_automation_t automation, uint32_t device,
+void test_inflight_edit(fabric_runtime *manager, fabric_automation_handle_t automation, uint32_t device,
                         SemaphoreHandle_t fired)
 {
     static SemaphoreHandle_t entered, release;
@@ -232,14 +282,16 @@ void test_inflight_edit(fabric_manager *manager, fabric_automation_t automation,
     release = xSemaphoreCreateBinary();
     assert(entered && release);
     data_model::cluster *target = nullptr;
-    for (size_t i = 0; i < manager->set.cluster_count; ++i)
-        if (manager->set.clusters[i].adapter->cluster_id == 0x402)
+    for (size_t i = 0; i < manager->set.cluster_count; ++i) {
+        if (manager->set.clusters[i].adapter->cluster_id == 0x402) {
             target = &manager->set.clusters[i];
+        }
+    }
     assert(target);
     auto *original = target->adapter;
     auto adapter = *original;
     adapter.invoke_action = [](fabric_core_handle_t, uint64_t, uint16_t, const data_model::cluster_state *,
-                               const char *, const cJSON *, fabric_core_completion_cb_t done, void *ctx) -> esp_err_t {
+                               const char *, const cJSON *, fabric_completion_cb_t done, void *ctx) -> esp_err_t {
         xSemaphoreGive(entered);
         assert(xSemaphoreTake(release, pdMS_TO_TICKS(3000)) == pdTRUE);
         done(ctx, ESP_OK);
@@ -260,11 +312,12 @@ void test_inflight_edit(fabric_manager *manager, fabric_automation_t automation,
     const auto observed = [&](const char *needle) {
         for (int32_t i = 0; i < 100; ++i) {
             char *runs = nullptr;
-            ESP_ERROR_CHECK(fabric_automation_runs(automation, 0, &runs));
+            ESP_ERROR_CHECK(fabric_automation_run_list(automation, &runs));
             bool found = strstr(runs, needle);
-            free(runs);
-            if (found)
+            fabric_json_free(runs);
+            if (found) {
                 return true;
+            }
             vTaskDelay(1);
         }
         return false;
@@ -343,7 +396,8 @@ extern "C" void app_main()
     cJSON_free(printed);
     cJSON_Delete(probe);
     ESP_ERROR_CHECK(nvs_flash_init());
-    static fabric_manager manager = {}; // The configurable activity ring must not consume the main task stack.
+    test_core_membership_storage();
+    static fabric_runtime manager = {}; // The configurable activity ring must not consume the main task stack.
     manager.state_mutex = xSemaphoreCreateMutex();
     assert(manager.state_mutex);
     manager.next_device_id = 1;
@@ -355,7 +409,7 @@ extern "C" void app_main()
         .device = id, .endpoint = 1, .cluster = "pressure_measurement", .property = "pressure_hpa"};
     auto value = [&]() {
         cJSON *d = nullptr;
-        ESP_ERROR_CHECK(fabric_manager_property(&manager, &p, &d));
+        ESP_ERROR_CHECK(fabric_device_property_read(&manager, &p, &d));
         auto v = cJSON_GetObjectItemCaseSensitive(d, "value")->valueint;
         cJSON_Delete(d);
         return v;
@@ -374,7 +428,9 @@ extern "C" void app_main()
     constexpr uint32_t cap = CONFIG_FABRIC_MANAGER_MAX_CLUSTERS_PER_ENDPOINT;
     if (cap < data_model::cluster_count()) {
         uint32_t ids[cap + 1];
-        for (uint32_t i = 0; i <= cap; ++i) ids[i] = data_model::cluster_at(i)->cluster_id;
+        for (uint32_t i = 0; i <= cap; ++i) {
+            ids[i] = data_model::cluster_at(i)->cluster_id;
+        }
         data_model::report_begin(nullptr, node, true, &manager);
         report_list(manager, 0x1d, 1, ids); // No cluster readings are needed to exceed the limit.
         assert(data_model::report_end(nullptr, node, ESP_OK, &manager) == ESP_ERR_INVALID_SIZE && value() == 1013);
@@ -387,7 +443,7 @@ extern "C" void app_main()
     ESP_ERROR_CHECK(data_model::report_end(nullptr, node, ESP_OK, &manager));
     fabric_core stopped_core{};
     manager.core = &stopped_core;
-    assert(fabric_manager_invoke_action(&manager, id, endpoint, "thermostat", "set_cooling_setpoint",
+    assert(fabric_device_action_invoke(&manager, id, endpoint, "thermostat", "set_cooling_setpoint",
                R"({"temperature_c":20})", nullptr, nullptr) == ESP_ERR_NOT_SUPPORTED);
     manager.core = nullptr;
     // Exact reads, device JSON and rules agree on one normalized temperature.
@@ -395,22 +451,23 @@ extern "C" void app_main()
         fabric_property_path_t temp = {.device = id, .endpoint = endpoint, .cluster = "thermostat", .property = "local_temperature_c"};
         const fabric_property_path_t *input[] = {&temp};
         cJSON *exact = nullptr, *scalar = nullptr;
-        ESP_ERROR_CHECK(fabric_manager_property(&manager, &temp, &exact));
+        ESP_ERROR_CHECK(fabric_device_property_read(&manager, &temp, &exact));
         ESP_ERROR_CHECK(manager_read_values(&manager, input, 1, &scalar, nullptr));
         assert(cJSON_GetNumberValue(scalar) == 21.5 && cJSON_Compare(cJSON_GetObjectItem(exact, "value"), scalar, true));
         cJSON_Delete(scalar);
         char *doc = nullptr;
-        ESP_ERROR_CHECK(fabric_manager_get_device_json(&manager, id, &doc));
+        ESP_ERROR_CHECK(fabric_device_read(&manager, id, &doc));
         cJSON *detail = cJSON_Parse(doc);
-        fabric_manager_free_json(doc);
+        fabric_json_free(doc);
         const cJSON *fields = detail;
-        for (auto key : {"endpoints", "1", "clusters", "thermostat", "properties"})
+        for (auto key : {"endpoints", "1", "clusters", "thermostat", "properties"}) {
             fields = cJSON_GetObjectItem(fields, key);
+        }
         assert(cJSON_Compare(cJSON_GetObjectItem(fields, temp.property), exact, true));
         cJSON_Delete(detail);
         cJSON_Delete(exact);
         const fabric_property_path_t missing = {id, endpoint, "thermostat", "cooling_setpoint_c"};
-        assert(fabric_manager_property(&manager, &missing, &exact) == ESP_ERR_NOT_FOUND && !exact);
+        assert(fabric_device_property_read(&manager, &missing, &exact) == ESP_ERR_NOT_FOUND && !exact);
     }
     struct observed_t {
         uint32_t views, calls;
@@ -423,7 +480,7 @@ extern "C" void app_main()
         o->views |= views;
         o->devices |= mask;
     };
-    ESP_ERROR_CHECK(fabric_manager_add_signal(&manager, signal, &observed));
+    ESP_ERROR_CHECK(fabric_listener_add(&manager, signal, &observed));
     auto named_report = [&](int16_t pressure_hpa, esp_err_t result) {
         data_model::report_begin(nullptr, node, false, &manager);
         emit(&manager, 0x001d, 1, false, 7); // A malformed ServerList is irrelevant outside discovery.
@@ -442,10 +499,10 @@ extern "C" void app_main()
     assert(changes == (1u << (id % 32)) && value() == 998);
     assert(observed.views == (FABRIC_DEVICE_STATE | FABRIC_DEVICE_ACTIVITY));
     observed = {};
-    ESP_ERROR_CHECK(fabric_manager_set_device_identity(&manager, id, "Barometer", "Office"));
+    ESP_ERROR_CHECK(fabric_device_identity_set(&manager, id, "Barometer", "Office"));
     assert(observed.views == FABRIC_DEVICE_METADATA);
     observed = {};
-    ESP_ERROR_CHECK(fabric_manager_set_device_identity(&manager, id, "Barometer", "Office"));
+    ESP_ERROR_CHECK(fabric_device_identity_set(&manager, id, "Barometer", "Office"));
     assert(!changes && !observed.views);
     // Unchanged identities must not depend on NVS; a new identity must never publish on a failed save.
     const auto saved_nvs = manager.nvs;
@@ -491,7 +548,7 @@ extern "C" void app_main()
            esp_ptr_external_ram(snapshot.clusters));
     assert(reinterpret_cast<uintptr_t>(snapshot.clusters) % alignof(data_model::cluster) == 0);
     char *expected_state = nullptr;
-    ESP_ERROR_CHECK(fabric_manager_devices_json(&manager, FABRIC_DEVICE_STATE, &expected_state));
+    ESP_ERROR_CHECK(fabric_device_list(&manager, FABRIC_DEVICE_STATE, &expected_state));
     // Only local temperature was primed; the old heating setpoint must not cross the subscription gap.
     data_model::report_begin(nullptr, node, true, &manager);
     emit(&manager, 0x001d, 1, true, 0);
@@ -500,22 +557,24 @@ extern "C" void app_main()
     data_model::report_end(nullptr, node, ESP_OK, &manager);
     observed = {};
     char *old_state = data_model::json::devices(snapshot, FABRIC_DEVICE_STATE), *new_state = nullptr;
-    ESP_ERROR_CHECK(fabric_manager_devices_json(&manager, FABRIC_DEVICE_STATE, &new_state));
+    ESP_ERROR_CHECK(fabric_device_list(&manager, FABRIC_DEVICE_STATE, &new_state));
     assert(old_state && !strcmp(old_state, expected_state) && strcmp(new_state, expected_state));
-    fabric_manager_free_json(expected_state);
-    fabric_manager_free_json(old_state);
-    fabric_manager_free_json(new_state);
+    fabric_json_free(expected_state);
+    fabric_json_free(old_state);
+    fabric_json_free(new_state);
     data_model::model::free(&snapshot);
     sample(0x201, 0x12, 2300);
     sample(0x45, 0, false);
     assert(manager.activity.ring.count == 4 && observed.views == FABRIC_DEVICE_STATE);
     const timeval no_clock = {};
     assert(settimeofday(&no_clock, nullptr) == 0);
-    for (int32_t i = 0; i < DEVICE_ACTIVITY_CAPACITY + 2; ++i) sample(0x45, 0, i % 2 == 0);
+    for (int32_t i = 0; i < DEVICE_ACTIVITY_CAPACITY + 2; ++i) {
+        sample(0x45, 0, i % 2 == 0);
+    }
     char *activity_json = nullptr;
-    ESP_ERROR_CHECK(fabric_manager_activity_json(&manager, &activity_json));
+    ESP_ERROR_CHECK(fabric_device_activity_list(&manager, &activity_json));
     cJSON *rows = cJSON_Parse(activity_json);
-    free(activity_json);
+    fabric_json_free(activity_json);
     assert(cJSON_GetArraySize(rows) == DEVICE_ACTIVITY_CAPACITY);
     int32_t direction = 0;
     const cJSON *row;
@@ -547,8 +606,9 @@ extern "C" void app_main()
             data_model::report_end(nullptr, node, ESP_OK, &manager);
             elapsed += esp_timer_get_time() - start_us;
             size_t low = heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM);
-            if (start_free > low && start_free - low > peak)
+            if (start_free > low && start_free - low > peak) {
                 peak = start_free - low;
+            }
             ESP_ERROR_CHECK(heap_caps_monitor_local_minimum_free_size_stop());
         }
         ESP_LOGI("contract", "cluster 0x%04" PRIx32 " whole report: avg %" PRId64 " us, peak temporary PSRAM %zu bytes",
@@ -556,7 +616,7 @@ extern "C" void app_main()
     }
     sample(0x45, 0, false); // Known false baseline for automation.
     ESP_LOGI("contract", "PASS: device activity, baseline, filtering and bounded retention");
-    fabric_manager_remove_signal(&manager, signal, &observed);
+    fabric_listener_remove(&manager, signal, &observed);
 #if CONFIG_FABRIC_AUTOMATION
 #ifndef FABRIC_MCP_HEAP_PROFILE
     // Install before starting any JSON-using worker. The heap profiler uses the shipping allocator.
@@ -570,14 +630,15 @@ extern "C" void app_main()
     assert(fired);
     static const fabric_automation_arg_t fields[] = {{"fail", FABRIC_AUTOMATION_ARG_BOOLEAN}};
     auto enqueue = [](void *ctx, const char *args) -> esp_err_t {
-        if (strstr(args, "\"fail\":true"))
+        if (strstr(args, "\"fail\":true")) {
             return ESP_ERR_TIMEOUT;
+        }
         xSemaphoreGive(static_cast<SemaphoreHandle_t>(ctx));
         return ESP_OK;
     };
     const fabric_automation_hook_t hooks[] = {{"record", "Record an event", nullptr, 0, enqueue, fired},
                                              {"try_record", "Test queue rejection", fields, 1, enqueue, fired}};
-    fabric_automation_t automation;
+    fabric_automation_handle_t automation;
     const fabric_automation_hook_t duplicate[] = {hooks[0], hooks[0]};
     assert(fabric_automation_init(&manager, duplicate, 2, &automation) == ESP_ERR_INVALID_ARG);
     ESP_ERROR_CHECK(fabric_automation_init(&manager, hooks, 2, &automation));
@@ -588,19 +649,18 @@ extern "C" void app_main()
         static_cast<uintmax_t>(id), static_cast<uintmax_t>(id));
     ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
 #ifdef FABRIC_MCP_HEAP_PROFILE
-    mcp_heap_profile(&manager, automation, id, [](fabric_manager_handle_t m, int16_t v) { update(m, v); });
+    mcp_heap_profile(&manager, automation, id, [](fabric_handle_t m, int16_t v) { update(m, v); });
 #endif
-    fabric_automation_close(automation);
+    fabric_automation_deinit(automation);
     ESP_ERROR_CHECK(fabric_automation_init(&manager, hooks, 2, &automation)); // restored rule
     const auto stale = versions[0];
     ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
-    fabric_rule_version_t rejected{};
-    assert(fabric_automation_write(automation, stale, nullptr, &rejected, why, sizeof(why)) == ESP_ERR_INVALID_STATE);
+    assert(fabric_automation_rule_remove(automation, stale) == ESP_ERR_INVALID_STATE);
 
     char *listed = nullptr;
-    ESP_ERROR_CHECK(fabric_automation_list(automation, &listed));
+    ESP_ERROR_CHECK(fabric_automation_rule_list(automation, &listed));
     cJSON *saved_rules = cJSON_Parse(listed);
-    free(listed);
+    fabric_json_free(listed);
     const cJSON *saved = cJSON_GetArrayItem(saved_rules, 0);
     assert(cJSON_GetArraySize(saved_rules) == 1 && cJSON_GetObjectItem(saved, "rule_id")->valueint == versions[0].id &&
            cJSON_GetObjectItem(saved, "revision")->valueint == versions[0].revision);
@@ -622,14 +682,15 @@ extern "C" void app_main()
         R"({"enabled":true,"when":{"device":%ju,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"editor":{"note":"opaque draft"},"source":"if event.previous>1000 or event.current<=1000 then return end; automation.call('record',{}); if event.current>=1050 then automation.skip('pressure_hpa < 1050',event.current) end"})",
         static_cast<uintmax_t>(id));
     ESP_ERROR_CHECK(write_rule(automation, 1, typed, why, sizeof(why)));
-    assert(fabric_automation_write(automation, stale, nullptr, &rejected, why, sizeof(why)) != ESP_OK);
+    assert(fabric_automation_rule_remove(automation, stale) != ESP_OK);
     assert(versions[0].id != stale.id);
     vTaskDelay(pdMS_TO_TICKS(200));
     const auto check = [&](int16_t pressure_value, bool expected) {
         update(&manager, pressure_value);
         bool actual = xSemaphoreTake(fired, pdMS_TO_TICKS(250)) == pdTRUE;
-        if (actual != expected)
+        if (actual != expected) {
             ESP_LOGE("contract", "pressure %d: expected hook %d got %d", pressure_value, expected, actual);
+        }
         assert(actual == expected);
     };
     // Lose the report above 1000 first while sampling, then while copying the sample into the rule.
@@ -647,9 +708,9 @@ extern "C" void app_main()
     check(1080, false); // Second condition blocks this crossing.
     auto expect_terminal = [&](const char *outcome, const char *why) {
         char *json = nullptr;
-        ESP_ERROR_CHECK(fabric_automation_runs(automation, 0, &json));
+        ESP_ERROR_CHECK(fabric_automation_run_list(automation, &json));
         cJSON *index = cJSON_Parse(json);
-        free(json);
+        fabric_json_free(json);
         const cJSON *run = cJSON_GetArrayItem(cJSON_GetObjectItem(index, "finished"), 0);
         assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(run, "outcome")), outcome));
         assert(strstr(cJSON_GetStringValue(cJSON_GetObjectItem(run, "reason")), why));
@@ -672,9 +733,9 @@ extern "C" void app_main()
     vTaskDelay(pdMS_TO_TICKS(200));
     check(1060, false); // Failing after requesting an action must not submit even the first action.
     char *state = nullptr;
-    ESP_ERROR_CHECK(fabric_automation_runs(automation, 0, &state));
+    ESP_ERROR_CHECK(fabric_automation_run_list(automation, &state));
     assert(strstr(state, "at most eight"));
-    cJSON_free(state);
+    fabric_json_free(state);
     snprintf(
         body, sizeof(body),
         R"rule({"enabled":true,"when":{"device":%ju,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"automation.call('record',{}); automation.delay(1); automation.call('record',{})"})rule",
@@ -703,9 +764,9 @@ extern "C" void app_main()
     vTaskDelay(pdMS_TO_TICKS(50));
     check(1065, false);
     expect_terminal("failed", "Step 1: try_record: ESP_ERR_TIMEOUT");
-    ESP_ERROR_CHECK(fabric_automation_runs(automation, 0, &state));
+    ESP_ERROR_CHECK(fabric_automation_run_list(automation, &state));
     assert(strstr(state, "ESP_ERR_TIMEOUT"));
-    free(state);
+    fabric_json_free(state);
     check(1066, true);
     xSemaphoreTake(fired, pdMS_TO_TICKS(100));
     ESP_ERROR_CHECK(write_rule(automation, 2, nullptr, why, sizeof(why)));
@@ -729,15 +790,15 @@ extern "C" void app_main()
     ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     vTaskDelay(pdMS_TO_TICKS(200));
     check(1070, false);
-    ESP_ERROR_CHECK(fabric_automation_runs(automation, 0, &state));
+    ESP_ERROR_CHECK(fabric_automation_run_list(automation, &state));
     assert(strstr(state, "\"reason\":\"unsynced\""));
-    cJSON_free(state);
+    fabric_json_free(state);
     ESP_ERROR_CHECK(esp_event_post(NETIF_SNTP_EVENT, NETIF_SNTP_TIME_SYNC, nullptr, 0, portMAX_DELAY));
     assert(xSemaphoreTake(fired, pdMS_TO_TICKS(250)) == pdFALSE);
     check(1080, true);
-    ESP_ERROR_CHECK(fabric_manager_activity_json(&manager, &activity_json));
+    ESP_ERROR_CHECK(fabric_device_activity_list(&manager, &activity_json));
     rows = cJSON_Parse(activity_json);
-    free(activity_json);
+    fabric_json_free(activity_json);
     const double observed_at = cJSON_GetNumberValue(cJSON_GetObjectItem(cJSON_GetArrayItem(rows, 0), "time"));
     assert(observed_at >= friday.tv_sec && observed_at < friday.tv_sec + 60);
     cJSON_Delete(rows);
@@ -802,16 +863,20 @@ extern "C" void app_main()
     static SemaphoreHandle_t notifications;
     notifications = xSemaphoreCreateCounting(255, 0);
     assert(notifications);
-    fabric_automation_set_changed_handler(automation, [](fabric_automation_view_t view) {
-        if (view == FABRIC_AUTOMATION_RUNS)
-            xSemaphoreGive(notifications);
-    });
+    fabric_automation_listener_set(
+        automation,
+        [](void *, fabric_automation_view_t view) {
+            if (view == FABRIC_AUTOMATION_RUNS) {
+                xSemaphoreGive(notifications);
+            }
+        },
+        nullptr);
     check(902, false);
     assert(!uxSemaphoreGetCount(notifications)); // The delay started, but no run has finished.
     char *json = nullptr;
-    ESP_ERROR_CHECK(fabric_automation_runs(automation, 0, &json));
+    ESP_ERROR_CHECK(fabric_automation_run_list(automation, &json));
     cJSON *index = cJSON_Parse(json);
-    free(json);
+    fabric_json_free(json);
     const cJSON *last_run = cJSON_GetArrayItem(cJSON_GetObjectItem(index, "finished"), 0);
     assert(strstr(cJSON_GetObjectItem(last_run, "trigger")->valuestring, "2 inputs changed"));
     uint32_t sleeping = cJSON_GetObjectItem(last_run, "id")->valueint + 1;
@@ -828,9 +893,9 @@ extern "C" void app_main()
         // The hook signals acceptance before the evaluation worker publishes its finished trace.
         assert(xSemaphoreTake(notifications, pdMS_TO_TICKS(500)) == pdTRUE);
     }
-    ESP_ERROR_CHECK(fabric_automation_runs(automation, 0, &json));
+    ESP_ERROR_CHECK(fabric_automation_run_list(automation, &json));
     index = cJSON_Parse(json);
-    free(json);
+    fabric_json_free(json);
     auto finished = cJSON_GetObjectItem(index, "finished");
     assert(cJSON_GetObjectItem(index, "capacity")->valueint == capacity);
     assert(!uxSemaphoreGetCount(notifications));
@@ -839,11 +904,11 @@ extern "C" void app_main()
     assert(cJSON_GetObjectItem(cJSON_GetArrayItem(finished, 0), "id")->valueint == sleeping + capacity + 2);
     assert(cJSON_GetObjectItem(cJSON_GetArrayItem(finished, capacity - 1), "id")->valueint == sleeping + 3);
     cJSON_Delete(index);
-    assert(fabric_automation_runs(automation, sleeping + 1, &json) == ESP_ERR_NOT_FOUND);
-    assert(fabric_automation_runs(automation, sleeping, &json) == ESP_ERR_NOT_FOUND);
+    assert(fabric_automation_run_read(automation, sleeping + 1, &json) == ESP_ERR_NOT_FOUND);
+    assert(fabric_automation_run_read(automation, sleeping, &json) == ESP_ERR_NOT_FOUND);
     near_boundary(friday.tv_sec + 86400); // A wall-clock jump must not stretch an active run.
     ESP_ERROR_CHECK(write_rule(automation, 2, nullptr, why, sizeof(why)));
-    ESP_ERROR_CHECK(fabric_automation_runs(automation, sleeping, &json));
+    ESP_ERROR_CHECK(fabric_automation_run_read(automation, sleeping, &json));
     assert(strstr(json, "cancelled"));
     cJSON *cancelled = cJSON_Parse(json);
     const double started_at = cJSON_GetNumberValue(cJSON_GetObjectItem(cancelled, "time"));
@@ -851,24 +916,24 @@ extern "C" void app_main()
     const double duration = cJSON_GetNumberValue(cJSON_GetObjectItem(cancelled, "elapsed_ms"));
     assert(duration > 0 && duration < 60000);
     cJSON_Delete(cancelled);
-    free(json);
-    ESP_ERROR_CHECK(fabric_automation_runs(automation, 0, &json));
+    fabric_json_free(json);
+    ESP_ERROR_CHECK(fabric_automation_run_list(automation, &json));
     index = cJSON_Parse(json);
-    free(json);
+    fabric_json_free(json);
     assert(xSemaphoreTake(notifications, 0) == pdTRUE && !uxSemaphoreGetCount(notifications));
     finished = cJSON_GetObjectItem(index, "finished");
     assert(cJSON_GetArraySize(finished) == capacity);
     assert(cJSON_GetObjectItem(cJSON_GetArrayItem(finished, 0), "id")->valueint == sleeping);
     cJSON_Delete(index);
-    fabric_automation_close(automation);
+    fabric_automation_deinit(automation);
     ESP_ERROR_CHECK(fabric_automation_init(&manager, hooks, 2, &automation));
-    ESP_ERROR_CHECK(fabric_automation_runs(automation, 0, &json));
+    ESP_ERROR_CHECK(fabric_automation_run_list(automation, &json));
     index = cJSON_Parse(json);
-    free(json);
+    fabric_json_free(json);
     assert(!cJSON_GetArraySize(cJSON_GetObjectItem(index, "finished")));
     cJSON_Delete(index);
     test_inflight_edit(&manager, automation, id, fired);
-    fabric_automation_close(automation);
+    fabric_automation_deinit(automation);
     // In this isolated emulator partition, restore must distinguish an oversized record from allocator failure.
     nvs_handle_t rules;
     ESP_ERROR_CHECK(nvs_open_from_partition("rules", "automation", NVS_READWRITE, &rules));
@@ -889,7 +954,7 @@ extern "C" void app_main()
     vSemaphoreDelete(fired);
     ESP_LOGI("contract", "PASS: contact edge runs action without HTTP");
 #endif
-    ESP_ERROR_CHECK(fabric_manager_add_signal(&manager, signal, &observed));
+    ESP_ERROR_CHECK(fabric_listener_add(&manager, signal, &observed));
     // Two logical siblings on one node. The listener sees one committed mask, not each raw attribute.
     data_model::report_begin(nullptr, node, true, &manager);
     for (uint16_t ep = 1; ep <= 2; ++ep) {
@@ -919,7 +984,23 @@ extern "C" void app_main()
     emit(&manager, 0x45, 0, false, 1, 2);
     data_model::report_end(nullptr, node, ESP_OK, &manager);
     assert(observed.calls == 1 && observed.devices == (hints[0] | hints[1]));
-    fabric_manager_remove_signal(&manager, signal, &observed);
+    fabric_listener_remove(&manager, signal, &observed);
     test_directory_reconciliation(&manager);
+#ifndef FABRIC_MCP_HEAP_PROFILE
+    ESP_ERROR_CHECK(esp_netif_init());
+#if !CONFIG_FABRIC_AUTOMATION
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+#endif
+    const fabric_config_t config = {.max_nodes = 8, .subscription_interval_s_min = 0, .subscription_interval_s_max = 30};
+    for (uint32_t i = 0; i < 2; ++i) {
+        fabric_handle_t handle = nullptr;
+        ESP_ERROR_CHECK(fabric_init(&config, &handle));
+        char *nodes = nullptr;
+        ESP_ERROR_CHECK(fabric_matter_node_list(handle, &nodes));
+        fabric_json_free(nodes);
+        ESP_ERROR_CHECK(fabric_deinit(handle));
+    }
+    ESP_LOGI("contract", "PASS: fabric deinit releases the controller for reinit");
+#endif
     ESP_LOGI("contract", "PASS: pressure, atomic discard, scalar reads and automation");
 }

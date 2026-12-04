@@ -54,18 +54,24 @@ bool mode_value(const char *name, uint8_t *out_mode)
 
 bool mode_supported(const state &current, uint8_t mode)
 {
-    if (!(current.flags & kSequenceReported) || current.sequence > 5)
+    if (!(current.flags & kSequenceReported) || current.sequence > 5) {
         return false;
-    if (mode == 0)
+    }
+    if (mode == 0) {
         return true;
-    if (mode == 1)
+    }
+    if (mode == 1) {
         return current.sequence <= 3;
-    if (mode == 2)
+    }
+    if (mode == 2) {
         return current.sequence == 0 || current.sequence == 2;
-    if (mode == 3)
+    }
+    if (mode == 3) {
         return true;
-    if (mode == 5)
+    }
+    if (mode == 5) {
         return current.sequence == 2 || current.sequence == 3 || current.sequence == 4;
+    }
     return false;
 }
 
@@ -112,9 +118,11 @@ property_value property(const cluster_state &storage, size_t i)
         v.text = mode_name(s.mode);
         if (s.flags & kSequenceReported) {
             v.actions = 1;
-            for (uint32_t j = 0; j < 7; j++)
-                if (mode_supported(s, j))
+            for (uint32_t j = 0; j < 7; j++) {
+                if (mode_supported(s, j)) {
                     v.choices |= 1u << j;
+                }
+            }
         }
     }
     return v;
@@ -122,16 +130,22 @@ property_value property(const cluster_state &storage, size_t i)
 uint32_t mode_names(uint16_t mask, const char *(&names)[7])
 {
     uint32_t n = 0;
-    for (uint32_t i = 0; i < 7; ++i)
-        if (mask & (1u << i)) names[n++] = mode_name(i);
+    for (uint32_t i = 0; i < 7; ++i) {
+        if (mask & (1u << i)) {
+            names[n++] = mode_name(i);
+        }
+    }
     return n;
 }
 esp_err_t describe_property(const cluster_state &, size_t index, const property_value &v, cJSON *out)
 {
-    if (index == 1)
+    if (index == 1) {
         return json::numeric_schema(out, 0, 100);
+    }
     ESP_RETURN_ON_ERROR(json::enum_schema(out), "fan_control", "mode type");
-    if (!v.actions) return ESP_OK;
+    if (!v.actions) {
+        return ESP_OK;
+    }
     const char *names[7];
     const auto count = mode_names(v.choices, names);
     return json::set_enum_choices(out, cJSON_CreateStringArray(names, count));
@@ -143,16 +157,20 @@ esp_err_t describe_actions(const cluster_state &storage, cJSON *actions)
         const char *names[7];
         const auto count = mode_names(mode.choices, names);
         auto *args = json::add_action(actions, "set_mode");
-        if (!args) return ESP_ERR_NO_MEM;
+        if (!args) {
+            return ESP_ERR_NO_MEM;
+        }
         ESP_RETURN_ON_ERROR(json::add_string_argument(args, "mode", names, count), "fan_control", "mode argument");
     }
-    if (!property(storage, 1).actions) return ESP_OK;
+    if (!property(storage, 1).actions) {
+        return ESP_OK;
+    }
     auto *args = json::add_action(actions, "set_percent");
     return args ? json::add_integer_argument(args, "percent", 0, 100, "percent") : ESP_ERR_NO_MEM;
 }
 
 esp_err_t write(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id, uint32_t attribute_id,
-                uint8_t number, fabric_core_completion_cb_t completion_cb, void *user_ctx)
+                uint8_t number, fabric_completion_cb_t completion_cb, void *user_ctx)
 {
     const fabric_core_attribute_path_t path = {
         .endpoint = {.node_id = node_id, .endpoint_id = endpoint_id},
@@ -167,7 +185,7 @@ esp_err_t write(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_i
 }
 
 esp_err_t invoke_action(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id, const cluster_state *storage,
-                        const char *action, const cJSON *arguments, fabric_core_completion_cb_t completion_cb,
+                        const char *action, const cJSON *arguments, fabric_completion_cb_t completion_cb,
                         void *user_ctx)
 {
     if (!core || !action) {
@@ -182,11 +200,13 @@ esp_err_t invoke_action(fabric_core_handle_t core, uint64_t node_id, uint16_t en
         }
         return write(core, node_id, endpoint_id, kFanMode, value, completion_cb, user_ctx);
     }
-    if (strcmp(action, "set_percent"))
+    if (strcmp(action, "set_percent")) {
         return ESP_ERR_NOT_FOUND;
+    }
     const auto &current = *reinterpret_cast<const state *>(storage->bytes);
-    if (!(current.flags & kSettingKnown))
+    if (!(current.flags & kSettingKnown)) {
         return ESP_ERR_NOT_SUPPORTED;
+    }
     int64_t percent = 0;
     if (!json::integer(json::only(arguments, "percent"), 0, 100, &percent)) {
         return ESP_ERR_INVALID_ARG;

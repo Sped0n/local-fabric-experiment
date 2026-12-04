@@ -1,5 +1,5 @@
 #pragma once
-#include "fabric_manager.h"
+#include "fabric.h"
 #include "sdkconfig.h"
 #include "manager/data_model/property.h"
 #include "private/ring.h"
@@ -23,5 +23,7 @@ typedef struct {
     device_activity_entry_t entries[DEVICE_ACTIVITY_CAPACITY];
     ring_index_t ring;
 } device_activity_t;
-void device_activity_append(device_activity_t *activity, uint32_t device, uint16_t endpoint, const char *cluster,
+namespace manager::activity {
+void append(device_activity_t *activity, uint32_t device, uint16_t endpoint, const char *cluster,
                             const data_model::property_value &property);
+} // namespace manager::activity

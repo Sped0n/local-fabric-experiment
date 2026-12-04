@@ -12,11 +12,11 @@
 #include <inttypes.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 
-static fabric_core_handle_t core;
-static fabric_manager_handle_t manager;
+static fabric_handle_t fabric;
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 typedef struct {
     enum { IDLE, PENDING, FINISHED } phase;
@@ -49,10 +49,11 @@ char *http_status_json(void)
                  "\"build_id\":\"%s\",\"membership\":\"%s\",\"control\":\"%s\"}",
                  (esp_timer_get_time() / 1000000), heap_caps_get_free_size(internal),
                  heap_caps_get_total_size(internal), heap_caps_get_minimum_free_size(internal),
-                 heap_caps_get_free_size(external), heap_caps_get_total_size(external), CONFIG_IDF_TARGET,
-                 chip.cores, chip.revision, ESP_IDF_VERSION_MAJOR, ESP_IDF_VERSION_MINOR,
-                 ESP_IDF_VERSION_PATCH, build_id, state(m), state(c)) < 0)
+                 heap_caps_get_free_size(external), heap_caps_get_total_size(external), CONFIG_IDF_TARGET, chip.cores,
+                 chip.revision, ESP_IDF_VERSION_MAJOR, ESP_IDF_VERSION_MINOR, ESP_IDF_VERSION_PATCH, build_id, state(m),
+                 state(c)) < 0) {
         return NULL;
+    }
     return body;
 }
 
@@ -66,9 +67,9 @@ static void completed(void *ctx, esp_err_t error)
     fabric_http_status_changed();
 }
 
-static void commissioned(void *ctx, esp_err_t error, uint64_t node_id)
+static void commissioned(void *ctx, esp_err_t error, uint64_t matter_node_id)
 {
-    (void)node_id;
+    (void)matter_node_id;
     completed(ctx, error);
 }
 
@@ -85,38 +86,46 @@ static uint32_t number(const cJSON *obj, const char *name, uint32_t max, bool *v
 
 esp_err_t http_submit_control(const char *route, const cJSON *obj)
 {
-    if (!strcmp(route, "/cancel"))
-        return fabric_core_cancel_commissioning(core);
+    if (!strcmp(route, "/cancel")) {
+        return fabric_matter_commissioning_cancel(fabric);
+    }
     operation_t *op = strcmp(route, "/action") == 0 ? &control : &membership;
     portENTER_CRITICAL(&lock);
     bool busy = op->phase == PENDING;
-    if (!busy)
+    if (!busy) {
         op->phase = PENDING;
+    }
     portEXIT_CRITICAL(&lock);
-    if (busy)
+    if (busy) {
         return ESP_ERR_INVALID_STATE;
+    }
     fabric_http_status_changed();
     esp_err_t err = ESP_ERR_INVALID_ARG;
     bool valid = true;
     if (!strcmp(route, "/commission")) {
         const char *code = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(obj, "code"));
-        if (code)
-            err = fabric_core_start_commissioning(core, code, commissioned, op);
-    } else {
-        uint32_t id = number(obj, "device_id", UINT32_MAX, &valid);
-        if (op == &membership && valid)
-            err = fabric_manager_remove_device(manager, id, false, completed, op);
-        if (op == &control) {
-            uint16_t ep = number(obj, "endpoint_id", UINT16_MAX, &valid);
-            const char *cluster = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(obj, "cluster"));
-            const char *action = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(obj, "action"));
-            cJSON *args = cJSON_GetObjectItemCaseSensitive(obj, "arguments");
-            if (valid && cluster && action && cJSON_IsObject(args)) {
-                char *payload = cJSON_PrintUnformatted(args);
-                err = payload ? fabric_manager_invoke_action(manager, id, ep, cluster, action, payload, completed, op)
-                              : ESP_ERR_NO_MEM;
-                cJSON_free(payload);
+        if (code) {
+            err = fabric_matter_commissioning_start(fabric, code, commissioned, op);
+        }
+    } else if (!strcmp(route, "/remove")) {
+        const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(obj, "matter_node_id"));
+        if (id && !strncmp(id, "0x", 2)) {
+            size_t digits = strspn(id + 2, "0123456789abcdefABCDEF");
+            if (digits && digits <= 16 && !id[2 + digits]) {
+                err = fabric_matter_node_remove(fabric, strtoull(id + 2, NULL, 16), completed, op);
             }
+        }
+    } else if (op == &control) {
+        uint32_t id = number(obj, "device_id", UINT32_MAX, &valid);
+        uint16_t ep = number(obj, "endpoint_id", UINT16_MAX, &valid);
+        const char *cluster = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(obj, "cluster"));
+        const char *action = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(obj, "action"));
+        cJSON *args = cJSON_GetObjectItemCaseSensitive(obj, "arguments");
+        if (valid && cluster && action && cJSON_IsObject(args)) {
+            char *payload = cJSON_PrintUnformatted(args);
+            err = payload ? fabric_device_action_invoke(fabric, id, ep, cluster, action, payload, completed, op)
+                          : ESP_ERR_NO_MEM;
+            cJSON_free(payload);
         }
     }
     if (err != ESP_OK) {
@@ -126,10 +135,9 @@ esp_err_t http_submit_control(const char *route, const cJSON *obj)
     return ESP_OK;
 }
 
-esp_err_t fabric_http_start(fabric_core_handle_t c, fabric_manager_handle_t m, fabric_automation_t automation)
+esp_err_t fabric_http_start(fabric_handle_t handle, fabric_automation_handle_t automation)
 {
-    core = c;
-    manager = m;
+    fabric = handle;
     ESP_RETURN_ON_ERROR(fabric_http_access_init(), "http", "load board access token");
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.stack_size = 16384;
@@ -139,11 +147,13 @@ esp_err_t fabric_http_start(fabric_core_handle_t c, fabric_manager_handle_t m, f
     config.uri_match_fn = httpd_uri_match_wildcard;
     httpd_handle_t server;
     ESP_RETURN_ON_ERROR(httpd_start(&server, &config), "http", "start");
-    esp_err_t err = fabric_http_web_start(server, manager);
-    if (err == ESP_OK)
+    esp_err_t err = fabric_http_web_start(server);
+    if (err == ESP_OK) {
         err = fabric_http_settings_start(server);
-    if (err == ESP_OK)
-        err = fabric_http_mcp_start(server, manager, automation);
+    }
+    if (err == ESP_OK) {
+        err = fabric_http_mcp_start(server, fabric, automation);
+    }
     if (err != ESP_OK) {
         httpd_stop(server);
         return err;

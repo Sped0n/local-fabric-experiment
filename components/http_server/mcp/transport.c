@@ -16,12 +16,14 @@ static size_t quoted_capacity(const char *text)
 {
     size_t n = 2;
     for (const uint8_t *p = (const uint8_t *)text; *p; ++p) {
-        if (n > INT_MAX - 6)
+        if (n > INT_MAX - 6) {
             return SIZE_MAX;
-        if (*p < 32)
+        }
+        if (*p < 32) {
             n += 6; // At most \u00XX.
-        else
+        } else {
             n += (*p == '"' || *p == '\\') ? 2 : 1;
+        }
     }
     return n;
 }
@@ -30,24 +32,29 @@ static char *build_reply(const char *id, const char *key, const char *const part
     const char *prefix = "{\"jsonrpc\":\"2.0\",\"id\":%s,\"%s\":";
     int head = snprintf(NULL, 0, prefix, id, key);
     const char *suffix = text ? "}]}}" : "}"; // A text result ends with its content item, array, and two objects.
-    if (head < 0 || (size_t)head > INT_MAX - strlen(suffix) - 1)
+    if (head < 0 || (size_t)head > INT_MAX - strlen(suffix) - 1) {
         return NULL;
+    }
     size_t size = (size_t)head + strlen(suffix) + 1;
     for (size_t i = 0; i < count; ++i) {
-        if (!parts[i])
+        if (!parts[i]) {
             return NULL;
+        }
         size_t len = strlen(parts[i]);
-        if (len > INT_MAX - size)
+        if (len > INT_MAX - size) {
             return NULL;
+        }
         size += len;
     }
     size_t quoted = text ? quoted_capacity(text) : 0;
-    if (quoted > INT_MAX - size)
+    if (quoted > INT_MAX - size) {
         return NULL;
+    }
     size += quoted;
     char *body = cJSON_malloc(size);
-    if (!body)
+    if (!body) {
         return NULL;
+    }
     snprintf(body, head + 1, prefix, id, key);
     char *tail = body + head;
     for (size_t i = 0; i < count; ++i) {
@@ -68,8 +75,9 @@ static char *build_reply(const char *id, const char *key, const char *const part
 }
 esp_err_t mcp_send_reply(httpd_req_t *r, char *body)
 {
-    if (!body)
+    if (!body) {
         return mcp_unavailable(r);
+    }
     httpd_resp_set_type(r, "application/json");
     httpd_resp_set_hdr(r, "Cache-Control", "no-store");
     esp_err_t err = httpd_resp_sendstr(r, body);
@@ -97,10 +105,12 @@ static bool matches(httpd_req_t *r, const char *header, const char *expected, en
 {
     char value[256];
     esp_err_t err = httpd_req_get_hdr_value_str(r, header, value, sizeof(value));
-    if (mode == HEADER_OPTIONAL && err == ESP_ERR_NOT_FOUND)
+    if (mode == HEADER_OPTIONAL && err == ESP_ERR_NOT_FOUND) {
         return true;
-    if (!expected || err != ESP_OK)
+    }
+    if (!expected || err != ESP_OK) {
         return false;
+    }
     if (mode == HEADER_ENCODED && !strncmp(value, "=?base64?", 9)) {
         size_t len = strlen(value), n = 0;
         uint8_t bytes[192];
@@ -124,27 +134,32 @@ static esp_err_t dispatch(httpd_req_t *r, const cJSON *obj, const char *id)
     const cJSON *params = cJSON_GetObjectItemCaseSensitive(obj, "params"),
                 *meta = cJSON_GetObjectItemCaseSensitive(params, "_meta");
     const char *method = string(obj, "method"), *version = string(meta, MCP_META "protocolVersion");
-    if (!method || !string(obj, "jsonrpc") || strcmp(string(obj, "jsonrpc"), "2.0"))
+    if (!method || !string(obj, "jsonrpc") || strcmp(string(obj, "jsonrpc"), "2.0")) {
         return mcp_error(r, "null", -32600, "Invalid request");
+    }
     const bool cancel_notice =
         !id && !strcmp(method, "notifications/cancelled") && !cJSON_GetObjectItemCaseSensitive(obj, "id");
-    if (!id && !cancel_notice)
+    if (!id && !cancel_notice) {
         return mcp_error(r, "null", -32600, "Invalid request");
-    if (cancel_notice)
+    }
+    if (cancel_notice) {
         id = "null"; // Only used for error responses. An accepted notification has no response body.
+    }
     const char *key = !strcmp(method, "tools/call") ? "name" : !strcmp(method, "resources/read") ? "uri" : NULL;
     if (!matches(r, "MCP-Protocol-Version", version, HEADER_REQUIRED) ||
         !matches(r, "Mcp-Method", method, cancel_notice ? HEADER_OPTIONAL : HEADER_REQUIRED) ||
-        (key && !matches(r, "Mcp-Name", string(params, key), HEADER_ENCODED)))
+        (key && !matches(r, "Mcp-Name", string(params, key), HEADER_ENCODED))) {
         return mcp_error(r, id, -32020, "Missing or mismatched request header");
+    }
     if (strcmp(version, MCP_VERSION)) {
         char *requested = cJSON_PrintUnformatted(cJSON_GetObjectItemCaseSensitive(meta, MCP_META "protocolVersion")),
              *error = NULL;
-        if (requested)
+        if (requested) {
             asprintf(&error,
                      "{\"code\":-32022,\"message\":\"Unsupported protocol "
                      "version\",\"data\":{\"requested\":%s,\"supported\":[\"" MCP_VERSION "\"]}}",
                      requested);
+        }
         cJSON_free(requested);
         httpd_resp_set_status(r, "400 Bad Request");
         const char *part = error;
@@ -154,18 +169,21 @@ static esp_err_t dispatch(httpd_req_t *r, const cJSON *obj, const char *id)
     }
     const cJSON *client = cJSON_GetObjectItemCaseSensitive(meta, MCP_META "clientInfo");
     if (!string(client, "name") || !string(client, "version") ||
-        !cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(meta, MCP_META "clientCapabilities")))
+        !cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(meta, MCP_META "clientCapabilities"))) {
         return mcp_error(r, id, -32602, "Missing client metadata");
+    }
     if (cancel_notice) {
         const cJSON *reason = cJSON_GetObjectItemCaseSensitive(params, "reason");
-        if (!valid_id(cJSON_GetObjectItemCaseSensitive(params, "requestId")) || (reason && !cJSON_IsString(reason)))
+        if (!valid_id(cJSON_GetObjectItemCaseSensitive(params, "requestId")) || (reason && !cJSON_IsString(reason))) {
             return mcp_error(r, id, -32602, "Invalid cancellation parameters");
+        }
         // SDK 2.4 also posts this after closing SSE. Request IDs are not shared stream handles.
         httpd_resp_set_status(r, "202 Accepted");
         return httpd_resp_send(r, NULL, 0);
     }
-    if (!strcmp(method, "subscriptions/listen"))
+    if (!strcmp(method, "subscriptions/listen")) {
         return mcp_subscriptions_listen(r, id, params);
+    }
     return mcp_catalog_request(r, id, method, params);
 }
 // Bound recursion before cJSON enters its parser on the HTTP server stack.
@@ -175,20 +193,24 @@ static bool shallow_json(const char *s, size_t len)
     bool quoted = false;
     for (size_t i = 0; i < len; i++) {
         char c = s[i];
-        if (c == '\0')
+        if (c == '\0') {
             return false;
+        }
         if (quoted && c == '\\') {
-            if (++i == len || !s[i])
+            if (++i == len || !s[i]) {
                 return false;
+            }
             continue;
         }
-        if (c == '"')
+        if (c == '"') {
             quoted = !quoted;
-        else if (!quoted) {
-            if ((c == '{' || c == '[') && ++depth > 24)
+        } else if (!quoted) {
+            if ((c == '{' || c == '[') && ++depth > 24) {
                 return false;
-            if ((c == '}' || c == ']') && depth)
+            }
+            if ((c == '}' || c == ']') && depth) {
                 depth--;
+            }
         }
     }
     return true;
@@ -199,8 +221,9 @@ static esp_err_t route(httpd_req_t *r)
         httpd_resp_set_status(r, "403 Forbidden");
         return httpd_resp_sendstr(r, "invalid Origin");
     }
-    if (!fabric_http_authorized(r))
+    if (!fabric_http_authorized(r)) {
         return ESP_OK;
+    }
     if (r->method != HTTP_POST) {
         httpd_resp_set_hdr(r, "Allow", "POST");
         httpd_resp_set_status(r, "405 Method Not Allowed");
@@ -218,8 +241,9 @@ static esp_err_t route(httpd_req_t *r)
         return httpd_resp_sendstr(r, "6144 byte limit");
     }
     char *body = malloc(len + 1);
-    if (!body)
+    if (!body) {
         return mcp_unavailable(r);
+    }
     for (size_t off = 0; off < len;) {
         int n = httpd_req_recv(r, body + off, len - off);
         if (n <= 0) {
@@ -231,33 +255,36 @@ static esp_err_t route(httpd_req_t *r)
     body[len] = 0;
     cJSON *obj = shallow_json(body, len) ? cJSON_ParseWithOpts(body, NULL, true) : NULL;
     free(body);
-    if (!obj)
+    if (!obj) {
         return mcp_error(r, "null", -32700, "Invalid JSON");
+    }
     const cJSON *item = cJSON_GetObjectItemCaseSensitive(obj, "id");
     char short_id[64];
     char *owned_id = NULL;
     const char *id = NULL;
     bool valid = valid_id(item);
     if (valid) {
-        if (cJSON_PrintPreallocated((cJSON *)item, short_id, sizeof(short_id), false))
+        if (cJSON_PrintPreallocated((cJSON *)item, short_id, sizeof(short_id), false)) {
             id = short_id;
-        else
+        } else {
             id = owned_id = cJSON_PrintUnformatted(item);
+        }
     }
     esp_err_t err = valid && !id ? mcp_unavailable(r) : dispatch(r, obj, id);
     cJSON_free(owned_id);
     cJSON_Delete(obj);
     return err;
 }
-esp_err_t fabric_http_mcp_start(httpd_handle_t server, fabric_manager_handle_t manager, fabric_automation_t automation)
+esp_err_t fabric_http_mcp_start(httpd_handle_t server, fabric_handle_t fabric, fabric_automation_handle_t automation)
 {
-    mcp_catalog_init(manager, automation);
+    mcp_catalog_init(fabric, automation);
     const httpd_method_t methods[] = {HTTP_POST, HTTP_GET, HTTP_DELETE};
     for (size_t i = 0; i < 3; i++) {
         httpd_uri_t uri = {.uri = "/mcp", .method = methods[i], .handler = route};
         esp_err_t err = httpd_register_uri_handler(server, &uri);
-        if (err != ESP_OK)
+        if (err != ESP_OK) {
             return err;
+        }
     }
-    return mcp_subscriptions_start(manager, automation);
+    return mcp_subscriptions_start(fabric, automation);
 }

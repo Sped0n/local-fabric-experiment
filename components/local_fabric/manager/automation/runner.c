@@ -23,7 +23,7 @@ typedef struct action_run {
     bool cancelled;
 } action_run_t;
 struct automation_runner {
-    fabric_manager_handle_t manager;
+    fabric_handle_t manager;
     action_run_t *runs;
     SemaphoreHandle_t lock, stopped;
     TaskHandle_t worker;
@@ -37,7 +37,7 @@ void automation_steps_free(automation_step_t *p)
 {
     while (p) {
         automation_step_t *next = p->next;
-        free(p->args);
+        cJSON_free(p->args);
         free(p);
         p = next;
     }
@@ -72,8 +72,9 @@ static void process(automation_runner_t *r, action_run_t *run)
 {
     automation_step_t *p = run->step;
     if (run->phase == DELAYED || run->phase == REPLIED) {
-        if (run->result == ESP_OK)
+        if (run->result == ESP_OK) {
             advance(run);
+        }
     } else if (p->type == STEP_DELAY) {
         run->deadline_us = esp_timer_get_time() + INT64_C(1000000) * p->delay_seconds;
         run->phase = DELAYED;
@@ -83,20 +84,23 @@ static void process(automation_runner_t *r, action_run_t *run)
         xSemaphoreGive(r->lock);
         esp_err_t err = p->type == STEP_HOOK
             ? p->hook->try_enqueue(p->hook->context, p->args)
-            : fabric_manager_invoke_action(r->manager, p->device.id, p->device.endpoint, p->cluster, p->device.action,
+            : fabric_device_action_invoke(r->manager, p->device.id, p->device.endpoint, p->cluster, p->device.action,
                                            p->args, completed, run);
         xSemaphoreTake(r->lock, portMAX_DELAY);
-        if (p->type == STEP_DEVICE && err == ESP_OK)
+        if (p->type == STEP_DEVICE && err == ESP_OK) {
             return; // Callback owns the transition to REPLIED, including an inline completion.
+        }
         run->result = err;
-        if (err == ESP_OK)
+        if (err == ESP_OK) {
             advance(run);
+        }
     }
     if (!run->step || run->result != ESP_OK) {
         run->end_us = esp_timer_get_time();
         run->phase = FINISHED;
-        if (!run->cancelled)
+        if (!run->cancelled) {
             r->notify(r->context);
+        }
     }
 }
 static void action_worker(void *ctx)
@@ -120,15 +124,17 @@ static void action_worker(void *ctx)
             while (!run->cancelled && run->phase != FINISHED && run->phase != WAITING_REPLY) {
                 int64_t now_us = esp_timer_get_time();
                 if (run->phase == DELAYED && now_us < run->deadline_us) {
-                    if (earliest_us > run->deadline_us)
+                    if (earliest_us > run->deadline_us) {
                         earliest_us = run->deadline_us;
+                    }
                     break;
                 }
 #if CONFIG_FABRIC_AUTOMATION_TIMING
                 if (run->phase == DELAYED) {
                     ++resumed;
-                    if (now_us - run->deadline_us > max_late_us)
+                    if (now_us - run->deadline_us > max_late_us) {
                         max_late_us = now_us - run->deadline_us;
+                    }
                 }
 #endif
                 process(r, run);
@@ -139,11 +145,13 @@ static void action_worker(void *ctx)
         bool stop = r->stop && !r->runs;
         xSemaphoreGive(r->lock);
 #if CONFIG_FABRIC_AUTOMATION_TIMING
-        if (resumed)
+        if (resumed) {
             ESP_LOGI("rule_timing", "resumed=%" PRIu32 " max_late_us=%" PRId64, resumed, max_late_us);
+        }
 #endif
-        if (stop)
+        if (stop) {
             break;
+        }
         int64_t remaining_us = earliest_us == INT64_MAX ? INT64_MAX : earliest_us - esp_timer_get_time();
         TickType_t ticks = remaining_us == INT64_MAX ? portMAX_DELAY
             : remaining_us <= 0 ? 0 : pdMS_TO_TICKS((remaining_us + 999) / 1000) + 1;
@@ -152,12 +160,13 @@ static void action_worker(void *ctx)
     xSemaphoreGive(r->stopped);
     vTaskDelete(NULL);
 }
-automation_runner_t *automation_runner_create(fabric_manager_handle_t manager, void (*notify)(void *),
+automation_runner_t *automation_runner_create(fabric_handle_t manager, void (*notify)(void *),
                                               automation_runner_done_fn done, void *ctx)
 {
     automation_runner_t *r = calloc(1, sizeof(*r));
-    if (!r)
+    if (!r) {
         return NULL;
+    }
     r->manager = manager;
     r->notify = notify;
     r->done = done;
@@ -172,28 +181,34 @@ automation_runner_t *automation_runner_create(fabric_manager_handle_t manager, v
 }
 void automation_runner_delete(automation_runner_t *r)
 {
-    if (!r)
+    if (!r) {
         return;
+    }
     if (r->worker) {
         xSemaphoreTake(r->lock, portMAX_DELAY);
         r->stop = true;
-        for (action_run_t *run = r->runs; run; run = run->next) run->cancelled = true;
+        for (action_run_t *run = r->runs; run; run = run->next) {
+            run->cancelled = true;
+        }
         xTaskNotifyGive(r->worker);
         xSemaphoreGive(r->lock);
         xSemaphoreTake(r->stopped, portMAX_DELAY);
     }
-    if (r->stopped)
+    if (r->stopped) {
         vSemaphoreDelete(r->stopped);
-    if (r->lock)
+    }
+    if (r->lock) {
         vSemaphoreDelete(r->lock);
+    }
     free(r);
 }
 esp_err_t automation_runner_start(automation_runner_t *r, uint32_t slot, const automation_trace_start_t *trace,
                                   automation_step_t *steps)
 {
     action_run_t *run = fabric_calloc(1, sizeof(*run));
-    if (!run)
+    if (!run) {
         return ESP_ERR_NO_MEM;
+    }
     run->runner = r;
     run->slot = slot;
     run->position = 1;
@@ -201,7 +216,9 @@ esp_err_t automation_runner_start(automation_runner_t *r, uint32_t slot, const a
     run->trace = *trace;
     xSemaphoreTake(r->lock, portMAX_DELAY);
     action_run_t **tail = &r->runs;
-    while (*tail) tail = &(*tail)->next;
+    while (*tail) {
+        tail = &(*tail)->next;
+    }
     *tail = run;
     xTaskNotifyGive(r->worker);
     xSemaphoreGive(r->lock);
@@ -218,8 +235,9 @@ static bool check_slot(automation_runner_t *r, uint32_t slot, automation_trace_s
     xSemaphoreTake(r->lock, portMAX_DELAY);
     for (action_run_t **link = &r->runs; *link; link = &(*link)->next) {
         action_run_t *run = *link;
-        if (run->slot != slot)
+        if (run->slot != slot) {
             continue;
+        }
         if (run->cancelled) {
             xSemaphoreGive(r->lock);
             return cancel == NULL; // A claimed submission still belongs to the old run.

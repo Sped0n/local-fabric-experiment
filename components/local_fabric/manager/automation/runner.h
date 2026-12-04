@@ -14,7 +14,7 @@ typedef struct automation_step {
         uint32_t delay_seconds;
         const fabric_automation_hook_t *hook;
         struct {
-            fabric_manager_device_id_t id;
+            fabric_device_id_t id;
             uint16_t endpoint;
             char *action;
         } device;
@@ -29,7 +29,7 @@ typedef struct automation_runner automation_runner_t;
 typedef void (*automation_runner_done_fn)(void *ctx, uint32_t slot, const automation_trace_start_t *trace,
                                           int64_t end_us, esp_err_t error, uint32_t position,
                                           const automation_step_t *failed);
-automation_runner_t *automation_runner_create(fabric_manager_handle_t manager, void (*notify)(void *),
+automation_runner_t *automation_runner_create(fabric_handle_t manager, void (*notify)(void *),
                                               automation_runner_done_fn done, void *ctx);
 void automation_runner_delete(automation_runner_t *runner);
 bool automation_runner_busy(automation_runner_t *runner, uint32_t slot);

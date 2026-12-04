@@ -70,10 +70,11 @@ CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader,
         uint16_t mask = 0;
         while (it.Next()) {
             uint8_t id = it.GetValue().operationalStateID;
-            if (id < 4)
+            if (id < 4) {
                 mask |= 1u << id;
-            else if (id >= 0x40 && id <= 0x46)
+            } else if (id >= 0x40 && id <= 0x46) {
                 mask |= 1u << (id - 0x40 + 4);
+            }
         }
         ReturnErrorOnFailure(it.GetStatus());
         current.states = mask;
@@ -123,9 +124,11 @@ esp_err_t describe_property(const cluster_state &, size_t, const property_value 
     ESP_RETURN_ON_ERROR(json::enum_schema(out), "rvc_operational_state", "state type");
     const char *choices[11];
     size_t count = 0;
-    for (uint8_t i = 0; i < 11; i++)
-        if (current.choices & (1u << i))
+    for (uint8_t i = 0; i < 11; i++) {
+        if (current.choices & (1u << i)) {
             choices[count++] = state_name(i < 4 ? i : i + 0x40 - 4);
+        }
+    }
     return json::set_enum_choices(out, cJSON_CreateStringArray(choices, count));
 }
 esp_err_t describe_actions(const cluster_state &storage, cJSON *actions)
@@ -140,7 +143,7 @@ esp_err_t describe_actions(const cluster_state &storage, cJSON *actions)
 }
 
 esp_err_t invoke_action(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id, const cluster_state *storage,
-                        const char *action, const cJSON *arguments, fabric_core_completion_cb_t completion_cb,
+                        const char *action, const cJSON *arguments, fabric_completion_cb_t completion_cb,
                         void *user_ctx)
 {
     if (!core || !action || !cJSON_IsObject(arguments) || arguments->child) {
@@ -161,8 +164,9 @@ esp_err_t invoke_action(fabric_core_handle_t core, uint64_t node_id, uint16_t en
     } else {
         return ESP_ERR_NOT_FOUND;
     }
-    if (!(current.command_mask & required_mask))
+    if (!(current.command_mask & required_mask)) {
         return ESP_ERR_NOT_SUPPORTED;
+    }
     const fabric_core_command_path_t path = {
         .endpoint = {.node_id = node_id, .endpoint_id = endpoint_id},
         .cluster_id = kClusterId,

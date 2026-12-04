@@ -12,8 +12,9 @@ static uint32_t request_id;
 
 static esp_err_t response(esp_http_client_event_t *event)
 {
-    if (event->event_id == HTTP_EVENT_ON_DATA)
+    if (event->event_id == HTTP_EVENT_ON_DATA) {
         fwrite(event->data, 1, event->data_len, stdout);
+    }
     return ESP_OK;
 }
 static esp_err_t post(const char *body, const char *method, const char *name)
@@ -26,25 +27,33 @@ static esp_err_t post(const char *body, const char *method, const char *name)
                                     .disable_auto_redirect = true,
                                     .event_handler = response};
     esp_http_client_handle_t client = esp_http_client_init(&cfg);
-    if (!client)
+    if (!client) {
         return ESP_ERR_NO_MEM;
+    }
     char authorization[FABRIC_HTTP_AUTHORIZATION_SIZE];
-    fabric_http_copy_authorization(authorization);
+    fabric_http_authorization_copy(authorization);
     esp_err_t err = esp_http_client_set_header(client, "Authorization", authorization);
-    if (err == ESP_OK)
+    if (err == ESP_OK) {
         err = esp_http_client_set_header(client, "Content-Type", "application/json");
-    if (err == ESP_OK)
+    }
+    if (err == ESP_OK) {
         err = esp_http_client_set_header(client, "Accept", "application/json, text/event-stream");
-    if (err == ESP_OK)
+    }
+    if (err == ESP_OK) {
         err = esp_http_client_set_header(client, "MCP-Protocol-Version", VERSION);
-    if (err == ESP_OK)
+    }
+    if (err == ESP_OK) {
         err = esp_http_client_set_header(client, "Mcp-Method", method);
-    if (err == ESP_OK && name)
+    }
+    if (err == ESP_OK && name) {
         err = esp_http_client_set_header(client, "Mcp-Name", name);
-    if (err == ESP_OK)
+    }
+    if (err == ESP_OK) {
         err = esp_http_client_set_post_field(client, body, strlen(body));
-    if (err == ESP_OK)
+    }
+    if (err == ESP_OK) {
         err = esp_http_client_perform(client);
+    }
     int code = esp_http_client_get_status_code(client);
     esp_http_client_cleanup(client);
     printf("\nHTTP %d (%s)\n", code, esp_err_to_name(err));
@@ -54,7 +63,7 @@ static int fabric(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "token")) {
         char header[FABRIC_HTTP_AUTHORIZATION_SIZE];
-        fabric_http_copy_authorization(header);
+        fabric_http_authorization_copy(header);
         printf("Authorization: %s\n", header);
         return 0;
     }
@@ -84,8 +93,9 @@ static int fabric(int argc, char **argv)
     if (msg && cJSON_AddItemToObject(msg, "params", params)) {
         params = NULL;
         if (cJSON_AddStringToObject(msg, "jsonrpc", "2.0") && cJSON_AddNumberToObject(msg, "id", ++request_id) &&
-            cJSON_AddStringToObject(msg, "method", argv[1]))
+            cJSON_AddStringToObject(msg, "method", argv[1])) {
             body = cJSON_PrintUnformatted(msg);
+        }
     }
     esp_err_t err = body ? post(body, argv[1], name) : ESP_ERR_NO_MEM;
     cJSON_Delete(params);
@@ -101,8 +111,9 @@ esp_err_t demo_console_start(void)
     config.task_stack_size = 8192;
     esp_console_repl_t *repl;
     esp_err_t err = esp_console_new_repl_stdio(&config, &repl);
-    if (err != ESP_OK)
+    if (err != ESP_OK) {
         return err;
+    }
     const esp_console_cmd_t cmd = {
         .command = "fabric", .help = "MCP method [JSON params] or token (show board credential)", .func = fabric};
     err = esp_console_cmd_register(&cmd);

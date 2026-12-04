@@ -1,5 +1,5 @@
 #pragma once
-#include "fabric_core.h"
+#include "core/fabric_core.h"
 #include "property.h"
 #include <lib/core/TLV.h>
 #include "private/shared_json.h"
@@ -30,7 +30,7 @@ using describe_property_fn = esp_err_t (*)(const cluster_state &, size_t, const 
 using describe_actions_fn = esp_err_t (*)(const cluster_state &, cJSON *actions);
 using invoke_action_fn = esp_err_t (*)(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id,
                                        const cluster_state *state, const char *action, const cJSON *arguments,
-                                       fabric_core_completion_cb_t completion_cb, void *user_ctx);
+                                       fabric_completion_cb_t completion_cb, void *user_ctx);
 
 /**
  * One Matter cluster boundary. The decoder ignores unselected attributes with

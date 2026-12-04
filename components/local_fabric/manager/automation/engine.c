@@ -53,7 +53,7 @@ typedef struct {
     input_t inputs[];
 } rule_t;
 struct fabric_automation {
-    fabric_manager_handle_t manager;
+    fabric_handle_t manager;
     const fabric_automation_hook_t *hooks;
     size_t hook_count;
     nvs_handle_t storage;
@@ -68,10 +68,11 @@ struct fabric_automation {
     bool stop, clock_synced;
     esp_event_handler_instance_t clock_handler;
     weather_t weather;
-    void (*changed)(fabric_automation_view_t view);
+    fabric_automation_listener_cb_t changed;
+    void *listener_ctx;
 };
 typedef struct {
-    fabric_automation_t service;
+    fabric_automation_handle_t service;
     size_t allocated;
     automation_step_t *first, *last;
     uint32_t step_count;
@@ -96,8 +97,9 @@ static bool valid_name(const char *s, size_t capacity)
 }
 static bool key(char *out, size_t capacity, const char *s)
 {
-    if (!valid_name(s, capacity))
+    if (!valid_name(s, capacity)) {
         return false;
+    }
     strcpy(out, s);
     return true;
 }
@@ -111,8 +113,9 @@ static bool selector(fabric_property_path_t *out, const cJSON *obj)
     const cJSON *device = field(obj, "device"), *ep = field(obj, "endpoint");
     if (!integer(device, 1, UINT32_MAX) || !integer(ep, 0, UINT16_MAX) ||
         !key(out->cluster, sizeof(out->cluster), string(obj, "cluster")) ||
-        !key(out->property, sizeof(out->property), string(obj, "property")))
+        !key(out->property, sizeof(out->property), string(obj, "property"))) {
         return false;
+    }
     out->device = (uint32_t)device->valuedouble;
     out->endpoint = (uint16_t)ep->valueint;
     return true;
@@ -120,19 +123,22 @@ static bool selector(fabric_property_path_t *out, const cJSON *obj)
 static void *vm_alloc(void *ctx, void *ptr, size_t old, size_t size)
 {
     invocation_t *r = ctx;
-    if (!ptr)
+    if (!ptr) {
         old = 0;
+    }
     if (!size) {
         free(ptr);
         r->allocated -= old;
         return NULL;
     }
-    if (size > LUA_BYTES - (r->allocated - old))
+    if (size > LUA_BYTES - (r->allocated - old)) {
         return NULL;
+    }
     // A rule may grow its VM to 64 KiB. Fail within the Lua budget rather than consuming the system heap.
     void *p = heap_caps_realloc(ptr, size, FABRIC_EXTERNAL_CAPS);
-    if (p)
+    if (p) {
         r->allocated = r->allocated - old + size;
+    }
     return p;
 }
 static void limit(lua_State *L, lua_Debug *ar)
@@ -142,14 +148,15 @@ static void limit(lua_State *L, lua_Debug *ar)
 }
 static void push(lua_State *L, const cJSON *v)
 {
-    if (cJSON_IsBool(v))
+    if (cJSON_IsBool(v)) {
         lua_pushboolean(L, cJSON_IsTrue(v));
-    else if (cJSON_IsNumber(v))
+    } else if (cJSON_IsNumber(v)) {
         lua_pushnumber(L, v->valuedouble);
-    else if (cJSON_IsString(v))
+    } else if (cJSON_IsString(v)) {
         lua_pushstring(L, v->valuestring);
-    else
+    } else {
         lua_pushnil(L);
+    }
 }
 static invocation_t *context(lua_State *L)
 {
@@ -160,8 +167,9 @@ static invocation_t *context(lua_State *L)
 static uint32_t coordinate(lua_State *L, int index, uint32_t min, uint32_t max)
 {
     lua_Integer n = luaL_checkinteger(L, index);
-    if (n < 0 || (uint64_t)n < min || (uint64_t)n > max)
+    if (n < 0 || (uint64_t)n < min || (uint64_t)n > max) {
         luaL_argerror(L, index, "coordinate out of range");
+    }
     return (uint32_t)n;
 }
 static const char *name_arg(lua_State *L, int index, size_t cap)
@@ -169,8 +177,9 @@ static const char *name_arg(lua_State *L, int index, size_t cap)
     size_t n;
     luaL_checktype(L, index, LUA_TSTRING);
     const char *s = lua_tolstring(L, index, &n);
-    if (!n || n >= cap || strlen(s) != n)
+    if (!n || n >= cap || strlen(s) != n) {
         luaL_argerror(L, index, "invalid name");
+    }
     return s;
 }
 static fabric_property_path_t lua_selector(lua_State *L)
@@ -186,14 +195,15 @@ static int get_property(lua_State *L)
     invocation_t *call = context(L);
     fabric_property_path_t path = lua_selector(L);
     const fabric_property_path_t *selector = &path;
-    if (manager_read_values(call->service->manager, &selector, 1, &call->scratch, NULL) != ESP_OK)
+    if (manager_read_values(call->service->manager, &selector, 1, &call->scratch, NULL) != ESP_OK) {
         return luaL_error(L, "property read failed");
+    }
     push(L, call->scratch);
     cJSON_Delete(call->scratch);
     call->scratch = NULL;
     return 1;
 }
-static bool clock_ready(fabric_automation_t a)
+static bool clock_ready(fabric_automation_handle_t a)
 {
     return a->clock_synced;
 } // VM execution is serialized by service mutex.
@@ -238,16 +248,19 @@ static char *action_args(lua_State *L, int index, const fabric_automation_hook_t
 static automation_step_t *append_step(lua_State *L, step_type_t type, size_t extra)
 {
     invocation_t *c = context(L);
-    if (!c || c->step_count >= RULE_MAX_STEPS)
+    if (!c || c->step_count >= RULE_MAX_STEPS) {
         luaL_error(L, "at most eight action steps");
+    }
     automation_step_t *p = fabric_calloc(1, sizeof(*p) + extra);
-    if (!p)
+    if (!p) {
         luaL_error(L, "out of memory");
+    }
     p->type = type;
-    if (c->last)
+    if (c->last) {
         c->last->next = p;
-    else
+    } else {
         c->first = p;
+    }
     c->last = p;
     c->step_count++;
     return p;
@@ -261,11 +274,12 @@ static int delay(lua_State *L)
 }
 static int call_hook(lua_State *L)
 {
-    fabric_automation_t service = context(L)->service;
+    fabric_automation_handle_t service = context(L)->service;
     const char *name = name_arg(L, 1, 48);
     const fabric_automation_hook_t *hook = hook_find(service->hooks, service->hook_count, name);
-    if (!hook)
+    if (!hook) {
         return luaL_error(L, "unknown hook");
+    }
     automation_step_t *p = append_step(L, STEP_HOOK, 0);
     p->hook = hook;
     p->args = action_args(L, 2, hook);
@@ -309,22 +323,26 @@ static int local_time(lua_State *L)
 }
 static uint32_t weather_index(const char *key)
 {
-    for (uint32_t i = 0; key && i < WEATHER_COUNT; i++)
-        if (!strcmp(key, weather_keys[i]))
+    for (uint32_t i = 0; key && i < WEATHER_COUNT; i++) {
+        if (!strcmp(key, weather_keys[i])) {
             return i + 1;
+        }
+    }
     return 0;
 }
 static int get_weather(lua_State *L)
 {
     uint32_t i = weather_index(luaL_checkstring(L, 1));
-    if (!i)
+    if (!i) {
         return luaL_error(L, "unknown weather field");
+    }
     weather_snapshot_t s;
     weather_snapshot(context(L)->service->weather, &s);
-    if (weather_fresh(&s.readings[i - 1], time(NULL)))
+    if (weather_fresh(&s.readings[i - 1], time(NULL))) {
         lua_pushnumber(L, s.readings[i - 1].value);
-    else
+    } else {
         lua_pushnil(L);
+    }
     return 1;
 }
 static void push_inputs(lua_State *L, const rule_t *r, const cJSON *values, uint32_t mask)
@@ -337,12 +355,14 @@ static void push_inputs(lua_State *L, const rule_t *r, const cJSON *values, uint
     for (uint32_t i = 0; i < r->count; i++) {
         const input_t *in = &r->inputs[i];
         const cJSON *v = field(values, in->name);
-        if (!v || !(mask & (1u << i)))
+        if (!v || !(mask & (1u << i))) {
             continue;
-        if (in->type != INPUT_CLOCK)
+        }
+        if (in->type != INPUT_CLOCK) {
             push(L, v);
-        else
+        } else {
             push_time(L, (time_t)v->valuedouble * 60);
+        }
         lua_setfield(L, -2, in->name);
     }
 }
@@ -352,13 +372,15 @@ static int skip_run(lua_State *L)
     invocation_t *c = context(L);
     size_t len;
     const char *reason = luaL_checklstring(L, 1, &len);
-    if (!len)
+    if (!len) {
         return luaL_error(L, "expected a skip reason");
+    }
     if (lua_gettop(L) > 1) {
         const char *observed = lua_isboolean(L, 2) ? (lua_toboolean(L, 2) ? "true" : "false") : lua_tostring(L, 2);
         lua_pushfstring(L, "%s: observed %s", reason, observed ? observed : "unavailable");
-    } else
+    } else {
         lua_settop(L, 1);
+    }
     c->blocked = true;
     return lua_error(L);
 }
@@ -392,16 +414,18 @@ static int run_body(lua_State *L)
     push_inputs(L, c->rule, c->current, UINT32_MAX);
     lua_setfield(L, -2, "current");
     lua_setglobal(L, "event");
-    if (luaL_loadbufferx(L, body, strlen(body), "rule", "t") != LUA_OK)
+    if (luaL_loadbufferx(L, body, strlen(body), "rule", "t") != LUA_OK) {
         return lua_error(L);
+    }
     lua_call(L, 0, 1);
     return 1;
 }
 static int compile_body(lua_State *L)
 {
     const char *source = lua_touserdata(L, 1);
-    if (luaL_loadbufferx(L, source, strlen(source), "rule", "t") != LUA_OK)
+    if (luaL_loadbufferx(L, source, strlen(source), "rule", "t") != LUA_OK) {
         return lua_error(L);
+    }
     return 0;
 }
 static bool vm_call(invocation_t *c, lua_CFunction fn, const char *body)
@@ -415,34 +439,37 @@ static bool vm_call(invocation_t *c, lua_CFunction fn, const char *body)
     lua_pushcfunction(L, fn);
     lua_pushlightuserdata(L, (void *)body);
     int rc = lua_pcall(L, 1, 1, 0);
-    if (lua_type(L, -1) == LUA_TSTRING)
+    if (lua_type(L, -1) == LUA_TSTRING) {
         snprintf(c->diagnostic, sizeof(c->diagnostic), "%s", lua_tostring(L, -1));
+    }
     lua_close(L);
     cJSON_Delete(c->scratch);
     return rc == LUA_OK || c->blocked;
 }
-static void finish_trace(fabric_automation_t a, uint32_t slot, const automation_trace_start_t *start, int64_t end_us,
+static void finish_trace(fabric_automation_handle_t a, uint32_t slot, const automation_trace_start_t *start, int64_t end_us,
                          const char *outcome, const char *reason)
 {
     rule_t *r = a->slots[slot];
     automation_trace_append(a->trace, start, end_us, r->id, r->title, outcome, reason);
-    if (a->changed)
-        a->changed(FABRIC_AUTOMATION_RUNS);
+    if (a->changed) {
+        a->changed(a->listener_ctx, FABRIC_AUTOMATION_RUNS);
+    }
 }
 static void action_done(void *ctx, uint32_t slot, const automation_trace_start_t *trace, int64_t end_us, esp_err_t err,
                         uint32_t position, const automation_step_t *failed)
 {
-    fabric_automation_t a = ctx;
+    fabric_automation_handle_t a = ctx;
     char reason[160] = "";
     if (err != ESP_OK) {
-        if (!failed)
+        if (!failed) {
             snprintf(reason, sizeof(reason), "Cannot start sequence: %s", esp_err_to_name(err));
-        else if (failed->type == STEP_HOOK)
+        } else if (failed->type == STEP_HOOK) {
             snprintf(reason, sizeof(reason), "Step %" PRIu32 ": %s: %s", position, failed->hook->name,
                      esp_err_to_name(err));
-        else
+        } else {
             snprintf(reason, sizeof(reason), "Step %" PRIu32 ": #%" PRIu32 "/%u %s.%s: %s", position, failed->device.id,
                      failed->device.endpoint, failed->cluster, failed->device.action, esp_err_to_name(err));
+        }
     }
     finish_trace(a, slot, trace, end_us, err == ESP_OK ? "completed" : "failed", reason);
 }
@@ -451,15 +478,17 @@ static void describe_value(char *out, size_t n, const cJSON *v, bool clock)
     if (clock && cJSON_IsNumber(v)) {
         time_t t = (time_t)v->valuedouble * 60;
         struct tm local;
-        if (localtime_r(&t, &local) && strftime(out, n, "%a %H:%M", &local))
+        if (localtime_r(&t, &local) && strftime(out, n, "%a %H:%M", &local)) {
             return;
+        }
     }
-    if (cJSON_IsString(v))
+    if (cJSON_IsString(v)) {
         fabric_utf8_copy(out, n, v->valuestring);
-    else if (cJSON_IsNumber(v))
+    } else if (cJSON_IsNumber(v)) {
         snprintf(out, n, "%.8g", v->valuedouble);
-    else
+    } else {
         fabric_utf8_copy(out, n, cJSON_IsTrue(v) ? "true" : cJSON_IsFalse(v) ? "false" : "unknown");
+    }
 }
 static void describe_trigger(automation_trace_start_t *run, const invocation_t *c)
 {
@@ -470,41 +499,47 @@ static void describe_trigger(automation_trace_start_t *run, const invocation_t *
         const input_t *in = &r->inputs[i];
         const cJSON *before = r->named ? field(c->before, in->name) : c->before,
                     *after = r->named ? field(c->current, in->name) : c->current;
-        if (!(c->changed & (1u << i)) || cJSON_Compare(before, after, true))
+        if (!(c->changed & (1u << i)) || cJSON_Compare(before, after, true)) {
             continue;
-        if (++changes > 1)
+        }
+        if (++changes > 1) {
             continue;
+        }
         char old[24], now[24];
         describe_value(old, sizeof(old), before, in->type == INPUT_CLOCK);
         describe_value(now, sizeof(now), after, in->type == INPUT_CLOCK);
-        if (in->type == INPUT_PROPERTY)
-            snprintf(summary, sizeof(summary), "#%" PRIu32 "/%u %s.%s: %s → %s", in->path.device,
-                     in->path.endpoint, in->path.cluster, in->path.property, old, now);
-        else if (in->type == INPUT_WEATHER)
+        if (in->type == INPUT_PROPERTY) {
+            snprintf(summary, sizeof(summary), "#%" PRIu32 "/%u %s.%s: %s → %s", in->path.device, in->path.endpoint,
+                     in->path.cluster, in->path.property, old, now);
+        } else if (in->type == INPUT_WEATHER) {
             snprintf(summary, sizeof(summary), "%s: %s → %s", weather_keys[in->weather - 1], old, now);
-        else
+        } else {
             snprintf(summary, sizeof(summary), "Local clock: %s", now);
+        }
     }
     size_t prefix = changes > 1 ? snprintf(run->trigger, sizeof(run->trigger), "%" PRIu32 " inputs changed: ", changes) : 0;
     fabric_utf8_copy(run->trigger + prefix, sizeof(run->trigger) - prefix, summary);
 }
-static bool dispatch_value(fabric_automation_t a, uint32_t slot, rule_t *r, const cJSON *value,
+static bool dispatch_value(fabric_automation_handle_t a, uint32_t slot, rule_t *r, const cJSON *value,
                            const uint32_t *baseline_ids)
 {
     bool reset = memcmp(baseline_ids, r->baseline_ids, r->count * sizeof(*baseline_ids)) != 0;
-    if (!reset && cJSON_Compare(value, r->previous, true))
+    if (!reset && cJSON_Compare(value, r->previous, true)) {
         return false;
+    }
     cJSON *next = value ? cJSON_Duplicate(value, true) : NULL;
-    if (value && !next)
+    if (value && !next) {
         return false; // Allocation failure is not a loss of input continuity.
+    }
     uint32_t changed = !reset && r->previous && next ? UINT32_MAX : 0;
     if (r->independent) {
         changed = 0;
         for (uint32_t i = 0; i < r->count; i++) {
             const input_t *in = &r->inputs[i];
             const cJSON *old = field(r->previous, in->name), *v = field(next, in->name);
-            if (old && v && r->baseline_ids[i] == baseline_ids[i] && !cJSON_Compare(old, v, true))
+            if (old && v && r->baseline_ids[i] == baseline_ids[i] && !cJSON_Compare(old, v, true)) {
                 changed |= 1u << i;
+            }
         }
     }
     bool run = changed && !automation_runner_busy(a->runner, slot);
@@ -515,8 +550,9 @@ static bool dispatch_value(fabric_automation_t a, uint32_t slot, rule_t *r, cons
         bool ok = vm_call(&c, run_body, r->body);
         if (!ok || c.blocked || c.first || c.diagnostic[0]) {
             ++a->trace->next_id;
-            if (!a->trace->next_id)
+            if (!a->trace->next_id) {
                 ++a->trace->next_id;
+            }
             automation_trace_start_t trace = {.start_us = start, .wall_ms = wall_ms, .id = a->trace->next_id};
             describe_trigger(&trace, &c);
             if (!ok || c.blocked) {
@@ -537,12 +573,12 @@ static bool dispatch_value(fabric_automation_t a, uint32_t slot, rule_t *r, cons
 }
 static void wake(void *ctx, uint32_t devices)
 {
-    fabric_automation_t a = ctx;
+    fabric_automation_handle_t a = ctx;
     xTaskNotify(a->worker, devices, eSetBits);
 }
 static void clock_synchronized(void *ctx, esp_event_base_t base, int32_t id, void *data)
 {
-    fabric_automation_t a = ctx;
+    fabric_automation_handle_t a = ctx;
     xSemaphoreTake(a->mutex, portMAX_DELAY);
     // The first sync can also make already-cached weather observations usable.
     wake(a, a->clock_synced ? 0 : UINT32_MAX);
@@ -555,19 +591,21 @@ static void actions_finished(void *ctx)
 }
 static void weather_changed(void *ctx)
 {
-    fabric_automation_t a = ctx;
+    fabric_automation_handle_t a = ctx;
     xSemaphoreTake(a->mutex, portMAX_DELAY);
     if (!a->stop) {
-        if (a->changed)
-            a->changed(FABRIC_AUTOMATION_WEATHER);
+        if (a->changed) {
+            a->changed(a->listener_ctx, FABRIC_AUTOMATION_WEATHER);
+        }
         wake(a, UINT32_MAX);
     }
     xSemaphoreGive(a->mutex);
 }
 static void devices_changed(void *ctx, uint32_t views, uint32_t devices)
 {
-    if (views & FABRIC_DEVICE_STATE)
+    if (views & FABRIC_DEVICE_STATE) {
         wake(ctx, devices);
+    }
 }
 static bool same_path(const fabric_property_path_t *a, const fabric_property_path_t *b)
 {
@@ -575,28 +613,34 @@ static bool same_path(const fabric_property_path_t *a, const fabric_property_pat
         !strcmp(a->property, b->property);
 }
 // Read device inputs in one commit snapshot. Independent rules omit unavailable sources.
-static esp_err_t sample(fabric_automation_t a, const rule_t *r, time_t minute, uint32_t clock_baseline_id,
+static esp_err_t sample(fabric_automation_handle_t a, const rule_t *r, time_t minute, uint32_t clock_baseline_id,
                         uint32_t *baseline_ids, cJSON **out)
 {
     *out = NULL;
-    if (!r->independent && r->clock && minute < 0)
+    if (!r->independent && r->clock && minute < 0) {
         return ESP_OK;
+    }
     const fabric_property_path_t *paths[MANAGER_PROPERTY_BATCH_MAX];
     cJSON *props[MANAGER_PROPERTY_BATCH_MAX] = {0};
     uint32_t batch_baseline_ids[MANAGER_PROPERTY_BATCH_MAX];
     size_t n = 0;
-    for (uint32_t i = 0; i < r->count; i++)
-        if (r->inputs[i].type == INPUT_PROPERTY)
+    for (uint32_t i = 0; i < r->count; i++) {
+        if (r->inputs[i].type == INPUT_PROPERTY) {
             paths[n++] = &r->inputs[i].path;
+        }
+    }
     esp_err_t err = n ? manager_read_values(a->manager, paths, n, props, batch_baseline_ids) : ESP_OK;
-    if (err != ESP_OK)
+    if (err != ESP_OK) {
         return err;
+    }
     cJSON *values = r->named ? cJSON_CreateObject() : NULL;
-    if (r->named && !values)
+    if (r->named && !values) {
         err = ESP_ERR_NO_MEM;
+    }
     weather_snapshot_t weather;
-    if (r->weather)
+    if (r->weather) {
         weather_snapshot(a->weather, &weather);
+    }
     time_t now = r->weather ? time(NULL) : 0;
     size_t j = 0;
     for (uint32_t i = 0; err == ESP_OK && i < r->count; i++) {
@@ -607,8 +651,9 @@ static esp_err_t sample(fabric_automation_t a, const rule_t *r, time_t minute, u
             v = props[j];
             props[j++] = NULL;
             if (!v) {
-                if (r->independent)
+                if (r->independent) {
                     continue;
+                }
                 cJSON_Delete(values);
                 values = NULL;
                 break; // A missing required input is a successful, unknown sample.
@@ -616,13 +661,15 @@ static esp_err_t sample(fabric_automation_t a, const rule_t *r, time_t minute, u
         } else if (in->type == INPUT_WEATHER) {
             const weather_reading_t *reading = &weather.readings[in->weather - 1];
             baseline_ids[i] = reading->baseline_id;
-            if (!weather_fresh(reading, now))
+            if (!weather_fresh(reading, now)) {
                 continue;
+            }
             v = cJSON_CreateNumber(reading->value);
         } else {
             baseline_ids[i] = clock_baseline_id;
-            if (minute < 0)
+            if (minute < 0) {
                 continue;
+            }
             v = cJSON_CreateNumber(minute);
         }
         if (!r->named) {
@@ -634,23 +681,29 @@ static esp_err_t sample(fabric_automation_t a, const rule_t *r, time_t minute, u
             err = ESP_ERR_NO_MEM;
         }
     }
-    for (size_t i = 0; i < n; i++) cJSON_Delete(props[i]);
-    if (err == ESP_OK)
+    for (size_t i = 0; i < n; i++) {
+        cJSON_Delete(props[i]);
+    }
+    if (err == ESP_OK) {
         *out = values;
-    else
+    } else {
         cJSON_Delete(values);
+    }
     return err;
 }
 static bool same_inputs(const rule_t *a, const rule_t *b)
 {
-    if (a->count != b->count || a->named != b->named || a->independent != b->independent)
+    if (a->count != b->count || a->named != b->named || a->independent != b->independent) {
         return false;
-    for (uint32_t i = 0; i < a->count; i++)
+    }
+    for (uint32_t i = 0; i < a->count; i++) {
         if (a->inputs[i].type != b->inputs[i].type ||
             (a->inputs[i].type == INPUT_WEATHER && a->inputs[i].weather != b->inputs[i].weather) ||
             (a->inputs[i].type == INPUT_PROPERTY && !same_path(&a->inputs[i].path, &b->inputs[i].path)) ||
-            strcmp(a->inputs[i].name, b->inputs[i].name))
+            strcmp(a->inputs[i].name, b->inputs[i].name)) {
             return false;
+        }
+    }
     return true;
 }
 static int64_t wall_us(void)
@@ -661,7 +714,7 @@ static int64_t wall_us(void)
 #define MINUTE_US INT64_C(60000000)
 static void worker(void *ctx)
 {
-    fabric_automation_t a = ctx;
+    fabric_automation_handle_t a = ctx;
     TickType_t wait = portMAX_DELAY;
     time_t last = -1;
     uint32_t clock_baseline_id = 0;
@@ -687,8 +740,9 @@ static void worker(void *ctx)
         int64_t now = watches_clock && a->clock_synced ? wall_us() : -1;
         time_t minute = now < 0 ? -1 : now / MINUTE_US;
         bool tick = minute != last, reset = tick && (last < 0 || minute != last + 1);
-        if (reset)
+        if (reset) {
             ++clock_baseline_id;
+        }
 #if CONFIG_FABRIC_AUTOMATION_TIMING
         int64_t start = esp_timer_get_time(), lua_us = 0;
         uint32_t executions = 0;
@@ -698,18 +752,21 @@ static void worker(void *ctx)
             rule_t *r = a->slots[i];
             if (!r || !r->enabled || (done & (1u << i)) ||
                 (!(mask & r->device_mask) && !(r->weather && mask == UINT32_MAX) &&
-                 !(r->clock && (tick || mask == UINT32_MAX))))
+                 !(r->clock && (tick || mask == UINT32_MAX)))) {
                 continue;
+            }
             uint32_t baseline_ids[MANAGER_PROPERTY_BATCH_MAX] = {0};
             cJSON *values;
             esp_err_t sampled = sample(a, r, minute, clock_baseline_id, baseline_ids, &values);
             for (uint32_t j = i; j < SLOT_COUNT; j++) {
                 rule_t *other = a->slots[j];
-                if (!other || !other->enabled || !same_inputs(r, other))
+                if (!other || !other->enabled || !same_inputs(r, other)) {
                     continue;
+                }
                 done |= 1u << j;
-                if (sampled != ESP_OK)
+                if (sampled != ESP_OK) {
                     continue;
+                }
 #if CONFIG_FABRIC_AUTOMATION_TIMING
                 int64_t t = esp_timer_get_time();
                 if (dispatch_value(a, j, other, values, baseline_ids)) {
@@ -723,9 +780,10 @@ static void worker(void *ctx)
             cJSON_Delete(values);
         }
 #if CONFIG_FABRIC_AUTOMATION_TIMING
-        if (tick && !reset)
-            ESP_LOGI("rule_timing", "minute=%" PRId64 " calls=%" PRIu32 " dispatch_us=%" PRId64 " batch_us=%" PRId64, (int64_t)minute,
-                     executions, lua_us, (esp_timer_get_time() - start));
+        if (tick && !reset) {
+            ESP_LOGI("rule_timing", "minute=%" PRId64 " calls=%" PRIu32 " dispatch_us=%" PRId64 " batch_us=%" PRId64,
+                     (int64_t)minute, executions, lua_us, (esp_timer_get_time() - start));
+        }
 #endif
         last = minute;
         int64_t left = now < 0 ? INT64_MAX : (minute + 1) * MINUTE_US - wall_us();
@@ -750,7 +808,7 @@ static bool valid_alias(const char *s)
     return s && *s && strchr(first, *s) &&
         !s[strspn(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789")];
 }
-static esp_err_t prepare(fabric_automation_t a, const char *body, bool validate, rule_t **out, char *msg, size_t size)
+static esp_err_t prepare(fabric_automation_handle_t a, const char *body, bool validate, rule_t **out, char *msg, size_t size)
 {
     if (strlen(body) > RULE_BYTES_MAX) {
         snprintf(msg, size, "rule exceeds %d bytes", RULE_BYTES_MAX);
@@ -773,19 +831,22 @@ static esp_err_t prepare(fabric_automation_t a, const char *body, bool validate,
     r->count = count;
     r->named = named;
     r->independent = cJSON_IsTrue(field(def, "independent"));
-    if (field(def, "independent") && (!r->independent || !named))
+    if (field(def, "independent") && (!r->independent || !named)) {
         goto failed;
+    }
     const char *source = string(def, "source");
     const cJSON *editor = field(def, "editor"), *member;
     if (!source || !*source || !cJSON_IsBool(field(def, "enabled")) || (editor && !cJSON_IsObject(editor)) ||
-        (field(def, "title") && !string(def, "title")))
+        (field(def, "title") && !string(def, "title"))) {
         goto failed;
+    }
     cJSON_ArrayForEach(member, def)
     {
         if (strcmp(member->string, "source") && strcmp(member->string, "when") && strcmp(member->string, "editor") &&
             strcmp(member->string, "title") && strcmp(member->string, "enabled") &&
-            strcmp(member->string, "independent"))
+            strcmp(member->string, "independent")) {
             goto failed;
+        }
     }
     fabric_utf8_copy(r->title, sizeof(r->title), string(def, "title") ? string(def, "title") : "");
     r->enabled = cJSON_IsTrue(field(def, "enabled"));
@@ -794,42 +855,53 @@ static esp_err_t prepare(fabric_automation_t a, const char *body, bool validate,
         const cJSON *spec = named ? cJSON_GetArrayItem(when, i) : when;
         if (named) {
             const char *name = string(spec, "name");
-            if (!key(in->name, sizeof(in->name), name) || !valid_alias(name))
+            if (!key(in->name, sizeof(in->name), name) || !valid_alias(name)) {
                 goto failed;
-            for (int j = 0; j < i; j++)
-                if (!strcmp(name, r->inputs[j].name))
+            }
+            for (int j = 0; j < i; j++) {
+                if (!strcmp(name, r->inputs[j].name)) {
                     goto failed;
+                }
+            }
         }
         if (field(spec, "weather")) {
             in->type = INPUT_WEATHER;
             in->weather = weather_index(string(spec, "weather"));
-            if (!r->independent || !in->weather || cJSON_GetArraySize(spec) != 2)
+            if (!r->independent || !in->weather || cJSON_GetArraySize(spec) != 2) {
                 goto failed;
-            for (int j = 0; j < i; j++)
-                if (r->inputs[j].type == INPUT_WEATHER && r->inputs[j].weather == in->weather)
+            }
+            for (int j = 0; j < i; j++) {
+                if (r->inputs[j].type == INPUT_WEATHER && r->inputs[j].weather == in->weather) {
                     goto failed;
+                }
+            }
             r->weather = true;
             continue;
         }
         if (field(spec, "clock")) {
             if (!named || r->clock || !string(spec, "clock") || strcmp(string(spec, "clock"), "minute") ||
-                cJSON_GetArraySize(spec) != 2)
+                cJSON_GetArraySize(spec) != 2) {
                 goto failed;
+            }
             in->type = INPUT_CLOCK;
             r->clock = true;
             continue;
         }
-        if (!selector(&in->path, spec))
+        if (!selector(&in->path, spec)) {
             goto failed;
+        }
         r->device_mask |= 1u << (in->path.device % 32);
-        for (int j = 0; j < i; j++)
-            if (r->inputs[j].type == INPUT_PROPERTY && same_path(&in->path, &r->inputs[j].path))
+        for (int j = 0; j < i; j++) {
+            if (r->inputs[j].type == INPUT_PROPERTY && same_path(&in->path, &r->inputs[j].path)) {
                 goto failed;
-        if (cJSON_GetArraySize(spec) != (named ? 5 : 4))
+            }
+        }
+        if (cJSON_GetArraySize(spec) != (named ? 5 : 4)) {
             goto failed;
+        }
         if (validate) {
             cJSON *prop = NULL;
-            esp_err_t read = fabric_manager_property(a->manager, &in->path, &prop);
+            esp_err_t read = fabric_device_property_read(a->manager, &in->path, &prop);
             cJSON_Delete(prop);
             if (read != ESP_OK) {
                 snprintf(msg, size, "unknown watched property");
@@ -862,10 +934,10 @@ failed:
 // One atomic NVS blob holds identity, revision and definition (empty for a deletion).
 // Old rN strings are read-only fallbacks; a vN tombstone prevents resurrection.
 typedef struct {
-    fabric_rule_version_t version;
+    fabric_automation_rule_version_t version;
     char json[];
 } stored_rule_t;
-static esp_err_t load_record(fabric_automation_t a, uint32_t i, stored_rule_t **out)
+static esp_err_t load_record(fabric_automation_handle_t a, uint32_t i, stored_rule_t **out)
 {
     char key[12];
     size_t n = 0;
@@ -877,27 +949,34 @@ static esp_err_t load_record(fabric_automation_t a, uint32_t i, stored_rule_t **
         snprintf(key, sizeof(key), "r%" PRIu32, i + 1);
         err = nvs_get_str(a->storage, key, NULL, &n);
     }
-    if (err == ESP_ERR_NVS_NOT_FOUND)
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
         return ESP_OK;
-    if (err != ESP_OK)
+    }
+    if (err != ESP_OK) {
         return err;
-    if (!legacy && n <= sizeof(stored_rule_t))
+    }
+    if (!legacy && n <= sizeof(stored_rule_t)) {
         return ESP_ERR_INVALID_SIZE;
+    }
     size_t bytes = legacy ? n : n - sizeof(stored_rule_t);
-    if (!bytes || bytes > RULE_BYTES_MAX + 1)
+    if (!bytes || bytes > RULE_BYTES_MAX + 1) {
         return ESP_ERR_INVALID_SIZE;
+    }
     stored_rule_t *r = fabric_malloc(sizeof(*r) + bytes);
-    if (!r)
+    if (!r) {
         return ESP_ERR_NO_MEM;
+    }
     if (legacy) {
-        r->version = (fabric_rule_version_t){i + 1, 1};
+        r->version = (fabric_automation_rule_version_t){i + 1, 1};
         err = nvs_get_str(a->storage, key, r->json, &n);
-    } else
+    } else {
         err = nvs_get_blob(a->storage, key, r, &n);
+    }
     if (err == ESP_OK &&
         (!r->version.revision || r->json[bytes - 1] || strlen(r->json) + 1 != bytes ||
-         (r->version.id ? (!r->json[0] || (r->version.id - 1) % SLOT_COUNT != i) : r->json[0] != 0)))
+         (r->version.id ? (!r->json[0] || (r->version.id - 1) % SLOT_COUNT != i) : r->json[0] != 0))) {
         err = ESP_ERR_INVALID_STATE;
+    }
     if (err != ESP_OK) {
         free(r);
         return err;
@@ -905,30 +984,35 @@ static esp_err_t load_record(fabric_automation_t a, uint32_t i, stored_rule_t **
     *out = r;
     return ESP_OK;
 }
-esp_err_t fabric_automation_write(fabric_automation_t a, fabric_rule_version_t expected, const char *body,
-                                  fabric_rule_version_t *committed, char *msg, size_t size)
+static esp_err_t write_rule(fabric_automation_handle_t a, fabric_automation_rule_version_t expected, const char *body,
+                                  fabric_automation_rule_version_t *committed, char *msg, size_t size)
 {
-    if (msg && size)
-        *msg = 0;
-    if (!a || !committed || !msg || !size || (!expected.id && (!body || expected.revision)) ||
-        (expected.id && !expected.revision))
+    if (!a) {
         return ESP_ERR_INVALID_ARG;
-    snprintf(msg, size, "invalid rule");
+    }
+    if (msg) {
+        snprintf(msg, size, "invalid rule");
+    }
     rule_t *r = NULL;
     esp_err_t err = body ? prepare(a, body, true, &r, msg, size) : ESP_OK;
-    if (err != ESP_OK)
+    if (err != ESP_OK) {
         return err;
+    }
     xSemaphoreTake(a->storage_mutex, portMAX_DELAY);
     uint32_t i = 0;
     if (expected.id) {
         i = (expected.id - 1) % SLOT_COUNT;
         if (!a->slots[i] || a->slots[i]->id != expected.id || a->revisions[i] != expected.revision) {
             err = ESP_ERR_INVALID_STATE;
-            snprintf(msg, size, "Rule changed or removed; reload before saving");
+            if (msg) {
+                snprintf(msg, size, "Rule changed or removed; reload before saving");
+            }
             goto done;
         }
     } else {
-        while (i < SLOT_COUNT && a->slots[i]) i++;
+        while (i < SLOT_COUNT && a->slots[i]) {
+            i++;
+        }
         if (i == SLOT_COUNT) {
             err = ESP_ERR_NO_MEM;
             snprintf(msg, size, "Rule store full");
@@ -940,7 +1024,7 @@ esp_err_t fabric_automation_write(fabric_automation_t a, fabric_rule_version_t e
         err = ESP_ERR_INVALID_STATE;
         goto done;
     }
-    fabric_rule_version_t version = {.id = body ? (expected.id ? expected.id : (revision - 1) * SLOT_COUNT + i + 1) : 0,
+    fabric_automation_rule_version_t version = {.id = body ? (expected.id ? expected.id : (revision - 1) * SLOT_COUNT + i + 1) : 0,
                                      .revision = revision};
     size_t bytes = body ? strlen(body) + 1 : 1;
     stored_rule_t *record = fabric_malloc(sizeof(*record) + bytes);
@@ -954,22 +1038,28 @@ esp_err_t fabric_automation_write(fabric_automation_t a, fabric_rule_version_t e
     snprintf(key, sizeof(key), "v%" PRIu32, i + 1);
     err = nvs_set_blob(a->storage, key, record, sizeof(*record) + bytes);
     free(record);
-    if (err == ESP_OK)
+    if (err == ESP_OK) {
         err = nvs_commit(a->storage);
+    }
     if (err == ESP_OK) {
         xSemaphoreTake(a->mutex, portMAX_DELAY);
         automation_trace_start_t trace;
-        if (automation_runner_cancel(a->runner, i, &trace))
+        if (automation_runner_cancel(a->runner, i, &trace)) {
             finish_trace(a, i, &trace, esp_timer_get_time(), "cancelled", body ? "rule replaced" : "rule removed");
-        if (r)
+        }
+        if (r) {
             r->id = version.id;
+        }
         destroy(a->slots[i]);
         a->slots[i] = r;
         r = NULL;
         a->revisions[i] = revision;
-        *committed = version;
-        if (a->changed)
-            a->changed(FABRIC_AUTOMATION_RULES);
+        if (committed) {
+            *committed = version;
+        }
+        if (a->changed) {
+            a->changed(a->listener_ctx, FABRIC_AUTOMATION_RULES);
+        }
         wake(a, UINT32_MAX);
         xSemaphoreGive(a->mutex);
     }
@@ -978,18 +1068,46 @@ done:
     destroy(r);
     return err;
 }
-esp_err_t fabric_automation_list_hooks(fabric_automation_t a, char **out)
+esp_err_t fabric_automation_rule_create(fabric_automation_handle_t a, const char *body, fabric_automation_rule_version_t *out,
+                                        char *msg, size_t size)
+{
+    if (!body || !out || !msg || !size) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return write_rule(a, (fabric_automation_rule_version_t){0}, body, out, msg, size);
+}
+
+esp_err_t fabric_automation_rule_update(fabric_automation_handle_t a, fabric_automation_rule_version_t expected,
+                                        const char *body, fabric_automation_rule_version_t *out, char *msg, size_t size)
+{
+    if (!expected.id || !expected.revision || !body || !out || !msg || !size) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return write_rule(a, expected, body, out, msg, size);
+}
+
+esp_err_t fabric_automation_rule_remove(fabric_automation_handle_t a, fabric_automation_rule_version_t expected)
+{
+    if (!expected.id || !expected.revision) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return write_rule(a, expected, NULL, NULL, NULL, 0);
+}
+
+esp_err_t fabric_automation_hook_list(fabric_automation_handle_t a, char **out)
 {
     return a ? hooks_json(a->hooks, a->hook_count, out) : ESP_ERR_INVALID_ARG;
 }
-esp_err_t fabric_automation_init(fabric_manager_handle_t manager, const fabric_automation_hook_t *hooks, size_t count,
-                                 fabric_automation_t *out)
+esp_err_t fabric_automation_init(fabric_handle_t manager, const fabric_automation_hook_t *hooks, size_t count,
+                                 fabric_automation_handle_t *out)
 {
-    if (!manager || !out || !hooks_valid(hooks, count))
+    if (!manager || !out || !hooks_valid(hooks, count)) {
         return ESP_ERR_INVALID_ARG;
-    fabric_automation_t a = calloc(1, sizeof(*a));
-    if (!a)
+    }
+    fabric_automation_handle_t a = calloc(1, sizeof(*a));
+    if (!a) {
         return ESP_ERR_NO_MEM;
+    }
     a->manager = manager;
     a->hooks = hooks;
     a->hook_count = count;
@@ -1000,43 +1118,51 @@ esp_err_t fabric_automation_init(fabric_manager_handle_t manager, const fabric_a
     a->done = xSemaphoreCreateBinary();
     esp_err_t err = a->trace && a->runner && a->mutex && a->storage_mutex && a->done ? nvs_flash_init_partition("rules")
                                                                                      : ESP_ERR_NO_MEM;
-    if (err == ESP_OK)
+    if (err == ESP_OK) {
         err = nvs_open_from_partition("rules", "automation", NVS_READWRITE, &a->storage);
+    }
     for (uint32_t i = 0; i < SLOT_COUNT && err == ESP_OK; i++) {
         stored_rule_t *record = NULL;
         err = load_record(a, i, &record);
-        if (!record)
+        if (!record) {
             continue;
+        }
         a->revisions[i] = record->version.revision;
         if (record->version.id) {
             char msg[96];
             err = prepare(a, record->json, false, &a->slots[i], msg, sizeof(msg));
-            if (err == ESP_OK)
+            if (err == ESP_OK) {
                 a->slots[i]->id = record->version.id;
+            }
         }
         free(record);
     }
-    if (err == ESP_OK && xTaskCreate(worker, "fabric_rules", 12288, a, 4, &a->worker) != pdPASS)
+    if (err == ESP_OK && xTaskCreate(worker, "fabric_rules", 12288, a, 4, &a->worker) != pdPASS) {
         err = ESP_ERR_NO_MEM;
-    if (err == ESP_OK)
+    }
+    if (err == ESP_OK) {
         err = weather_start(weather_changed, a, &a->weather);
-    if (err == ESP_OK)
+    }
+    if (err == ESP_OK) {
         err = esp_event_handler_instance_register(NETIF_SNTP_EVENT, NETIF_SNTP_TIME_SYNC, clock_synchronized, a,
                                                   &a->clock_handler);
-    if (err == ESP_OK)
-        err = fabric_manager_add_signal(manager, devices_changed, a);
+    }
+    if (err == ESP_OK) {
+        err = fabric_listener_add(manager, devices_changed, a);
+    }
     if (err != ESP_OK) {
-        fabric_automation_close(a);
+        fabric_automation_deinit(a);
         return err;
     }
     wake(a, UINT32_MAX);
     *out = a;
     return ESP_OK;
 }
-esp_err_t fabric_automation_list(fabric_automation_t a, char **out)
+esp_err_t fabric_automation_rule_list(fabric_automation_handle_t a, char **out)
 {
-    if (!a || !out)
+    if (!a || !out) {
         return ESP_ERR_INVALID_ARG;
+    }
     *out = NULL;
     fabric_json_output_t list;
     fabric_json_begin(&list, 256);
@@ -1045,17 +1171,21 @@ esp_err_t fabric_automation_list(fabric_automation_t a, char **out)
     bool comma = false;
     xSemaphoreTake(a->storage_mutex, portMAX_DELAY);
     for (uint32_t i = 0; list.data && i < SLOT_COUNT && err == ESP_OK; i++) {
-        if (!a->slots[i])
+        if (!a->slots[i]) {
             continue;
+        }
         stored_rule_t *r = NULL;
         err = load_record(a, i, &r);
         if (!r) {
-            if (err == ESP_OK)
+            if (err == ESP_OK) {
                 err = ESP_ERR_INVALID_STATE;
+            }
             break;
         }
         const char *json = r->json;
-        while (isspace((uint8_t)*json)) json++;
+        while (isspace((uint8_t)*json)) {
+            json++;
+        }
         // Definitions have been validated as nonempty objects on write/restore.
         char prefix[96];
         snprintf(prefix, sizeof(prefix), "%s{\"rule_id\":%" PRIu32 ",\"revision\":%" PRIu32 ",", comma ? "," : "",
@@ -1074,48 +1204,53 @@ esp_err_t fabric_automation_list(fabric_automation_t a, char **out)
     *out = list.data;
     return *out ? ESP_OK : ESP_ERR_NO_MEM;
 }
-esp_err_t fabric_automation_weather_json(fabric_automation_t a, char **out)
+esp_err_t fabric_automation_weather_read(fabric_automation_handle_t a, char **out)
 {
-    if (!a || !out)
+    if (!a || !out) {
         return ESP_ERR_INVALID_ARG;
+    }
     *out = weather_json(a->weather);
     return *out ? ESP_OK : ESP_ERR_NO_MEM;
 }
-esp_err_t fabric_automation_set_location(fabric_automation_t a, const char *name, double lat, double lon)
+esp_err_t fabric_automation_weather_location_set(fabric_automation_handle_t a, const fabric_automation_weather_location_t *loc)
 {
-    if (!a)
-        return ESP_ERR_INVALID_ARG;
-    if (!name)
-        return weather_set_location(a->weather, NULL);
-    weather_location_t loc = {.latitude = lat, .longitude = lon};
-    if (strlen(name) >= sizeof(loc.name))
-        return ESP_ERR_INVALID_ARG;
-    strcpy(loc.name, name);
-    return weather_set_location(a->weather, &loc);
+    return a ? weather_set_location(a->weather, loc) : ESP_ERR_INVALID_ARG;
 }
-esp_err_t fabric_automation_runs(fabric_automation_t a, uint32_t id, char **out)
+static esp_err_t runs_json(fabric_automation_handle_t a, uint32_t id, char **out)
 {
-    if (!a || !out)
+    if (!a || !out) {
         return ESP_ERR_INVALID_ARG;
+    }
     xSemaphoreTake(a->mutex, portMAX_DELAY);
     esp_err_t err = automation_trace_json(a->trace, id, out);
     xSemaphoreGive(a->mutex);
     return err;
 }
-void fabric_automation_set_changed_handler(fabric_automation_t a, void (*fn)(fabric_automation_view_t view))
+esp_err_t fabric_automation_run_list(fabric_automation_handle_t a, char **out)
+{
+    return runs_json(a, 0, out);
+}
+esp_err_t fabric_automation_run_read(fabric_automation_handle_t a, uint32_t id, char **out)
+{
+    return id ? runs_json(a, id, out) : ESP_ERR_INVALID_ARG;
+}
+void fabric_automation_listener_set(fabric_automation_handle_t a, fabric_automation_listener_cb_t notify, void *user_ctx)
 {
     xSemaphoreTake(a->mutex, portMAX_DELAY);
-    a->changed = fn;
+    a->changed = notify;
+    a->listener_ctx = user_ctx;
     xSemaphoreGive(a->mutex);
 }
-void fabric_automation_close(fabric_automation_t a)
+void fabric_automation_deinit(fabric_automation_handle_t a)
 {
-    if (!a)
+    if (!a) {
         return;
-    if (a->clock_handler)
+    }
+    if (a->clock_handler) {
         esp_event_handler_instance_unregister(NETIF_SNTP_EVENT, NETIF_SNTP_TIME_SYNC, a->clock_handler);
+    }
     if (a->worker) {
-        fabric_manager_remove_signal(a->manager, devices_changed, a);
+        fabric_listener_remove(a->manager, devices_changed, a);
         xSemaphoreTake(a->mutex, portMAX_DELAY);
         a->stop = true;
         xSemaphoreGive(a->mutex);
@@ -1123,16 +1258,22 @@ void fabric_automation_close(fabric_automation_t a)
         xSemaphoreTake(a->done, portMAX_DELAY);
     }
     weather_stop(a->weather);
-    for (uint32_t i = 0; i < SLOT_COUNT; i++) destroy(a->slots[i]);
-    if (a->storage)
+    for (uint32_t i = 0; i < SLOT_COUNT; i++) {
+        destroy(a->slots[i]);
+    }
+    if (a->storage) {
         nvs_close(a->storage);
+    }
     automation_runner_delete(a->runner);
     free(a->trace);
-    if (a->mutex)
+    if (a->mutex) {
         vSemaphoreDelete(a->mutex);
-    if (a->storage_mutex)
+    }
+    if (a->storage_mutex) {
         vSemaphoreDelete(a->storage_mutex);
-    if (a->done)
+    }
+    if (a->done) {
         vSemaphoreDelete(a->done);
+    }
     free(a);
 }

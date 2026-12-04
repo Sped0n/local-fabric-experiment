@@ -26,8 +26,9 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, got_ip, NULL));
-    if (!esp_netif_create_default_wifi_sta())
+    if (!esp_netif_create_default_wifi_sta()) {
         ESP_ERROR_CHECK(ESP_ERR_NO_MEM);
+    }
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&init));
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
@@ -36,17 +37,14 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &network));
     ESP_ERROR_CHECK(esp_wifi_start());
     // CHIP drives STA reconnection after stack initialization.
-    fabric_core_config_t config = {.max_nodes = 8, .subscription_interval_s_min = 0, .subscription_interval_s_max = 30};
-    fabric_core_handle_t core;
-    fabric_manager_handle_t manager;
-    ESP_ERROR_CHECK(fabric_core_create(&config, &core));
-    ESP_ERROR_CHECK(fabric_manager_create(core, &manager));
-    ESP_ERROR_CHECK(fabric_core_start(core));
+    fabric_config_t config = {.max_nodes = 8, .subscription_interval_s_min = 0, .subscription_interval_s_max = 30};
+    fabric_handle_t fabric;
+    ESP_ERROR_CHECK(fabric_init(&config, &fabric));
 
-    fabric_automation_t automation = NULL;
+    fabric_automation_handle_t automation = NULL;
 #if CONFIG_FABRIC_AUTOMATION
-    ESP_ERROR_CHECK(demo_start_automation(manager, &automation));
+    ESP_ERROR_CHECK(demo_start_automation(fabric, &automation));
 #endif
-    ESP_ERROR_CHECK(fabric_http_start(core, manager, automation));
+    ESP_ERROR_CHECK(fabric_http_start(fabric, automation));
     ESP_ERROR_CHECK(demo_console_start());
 }

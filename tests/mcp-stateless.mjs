@@ -5,7 +5,9 @@ import {
   version,
 } from "../components/http_server/web/mcp.js";
 const { FABRIC_URL: url, FABRIC_TOKEN: token } = process.env;
-if (!url || !token) throw Error("Set FABRIC_URL and FABRIC_TOKEN");
+if (!url || !token) {
+  throw Error("Set FABRIC_URL and FABRIC_TOKEN");
+}
 async function post(method, params, modify) {
   const req = request(method, params, "wire-test", token);
   modify?.(req);
@@ -126,18 +128,24 @@ const first = createClient(token, url).watch(
     AbortSignal.any([b.signal, signal]),
   );
 try {
-  for (const s of [first, second])
+  for (const s of [first, second]) {
     assert.deepEqual((await s.next()).value, { initial: true, uris: [uri] });
+  }
   const { devices } = await client.read("fabric://devices/metadata");
   const device_id = Number(Object.keys(devices)[0]);
   assert(device_id, "commission a fixture");
+  assert(resources.includes("fabric://matter/nodes"));
+  const nodes = await client.read("fabric://matter/nodes");
+  assert(nodes.every((n) => /^0x[1-9a-f][0-9a-f]{0,15}$/.test(n.matter_node_id)));
+  assert.equal(nodes.filter((n) => n.device_ids.includes(device_id)).length, 1);
   assert.equal(
     JSON.parse(await client.call("device.get", { device_id })).device_id,
     device_id,
   );
   assert(resources.includes("fabric://devices/state"));
-  for (const s of [first, second])
+  for (const s of [first, second]) {
     assert.deepEqual((await s.next()).value, { initial: false, uris: [uri] });
+  }
   a.abort();
   await first.return();
   // A late notification for the first stream must not close the second.

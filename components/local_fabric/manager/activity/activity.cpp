@@ -6,7 +6,7 @@
 #include "private/wall_time.h"
 
 // Called under the manager lock. Only normalized public scalars reach the ring.
-void device_activity_append(device_activity_t *activity, uint32_t device, uint16_t endpoint, const char *cluster,
+void manager::activity::append(device_activity_t *activity, uint32_t device, uint16_t endpoint, const char *cluster,
                             const data_model::property_value &property)
 {
     auto &row = activity->entries[ring_append_index(&activity->ring, DEVICE_ACTIVITY_CAPACITY)];
@@ -18,12 +18,13 @@ void device_activity_append(device_activity_t *activity, uint32_t device, uint16
     row.property = property.name;
     row.unit = property.unit;
     row.type = static_cast<uint8_t>(property.type);
-    if (property.type == data_model::property_type::text)
+    if (property.type == data_model::property_type::text) {
         row.truncated = fabric_utf8_copy(row.value.text, sizeof(row.value.text), property.text);
-    else if (property.type == data_model::property_type::number)
+    } else if (property.type == data_model::property_type::number) {
         row.value.number = property.number;
-    else if (property.type == data_model::property_type::boolean)
+    } else if (property.type == data_model::property_type::boolean) {
         row.value.boolean = property.boolean;
+    }
 }
 
 static void write_row(fabric_json_output_t *out, const device_activity_entry_t &e)
@@ -55,16 +56,18 @@ static void write_row(fabric_json_output_t *out, const device_activity_entry_t &
         fabric_json_raw(out, ",\"unit\":");
         fabric_json_string(out, e.unit);
     }
-    if (e.truncated)
+    if (e.truncated) {
         fabric_json_raw(out, ",\"truncated\":true");
+    }
     fabric_json_raw(out, ",\"time\":");
     fabric_json_number(out, e.wall_ms / 1000.0);
     fabric_json_raw(out, "}");
 }
-esp_err_t fabric_manager_activity_json(fabric_manager_handle_t manager, char **out)
+esp_err_t fabric_device_activity_list(fabric_handle_t manager, char **out)
 {
-    if (!manager || !out)
+    if (!manager || !out) {
         return ESP_ERR_INVALID_ARG;
+    }
     *out = nullptr;
     uint32_t count;
     device_activity_entry_t *snapshot = nullptr;
@@ -74,18 +77,21 @@ esp_err_t fabric_manager_activity_json(fabric_manager_handle_t manager, char **o
         count = history.ring.count;
         if (count) {
             snapshot = static_cast<device_activity_entry_t *>(fabric_malloc(count * sizeof(*snapshot)));
-            if (!snapshot)
+            if (!snapshot) {
                 return ESP_ERR_NO_MEM;
-            for (uint32_t i = 0; i < count; i++)
+            }
+            for (uint32_t i = 0; i < count; i++) {
                 snapshot[i] = history.entries[ring_newest_index(&history.ring, DEVICE_ACTIVITY_CAPACITY, i)];
+            }
         }
     }
     fabric_json_output_t json;
     fabric_json_begin(&json, 16 + 160 * count);
     fabric_json_raw(&json, "[");
     for (uint32_t i = 0; json.data && i < count; ++i) {
-        if (i)
+        if (i) {
             fabric_json_raw(&json, ",");
+        }
         write_row(&json, snapshot[i]);
     }
     fabric_json_raw(&json, "]");

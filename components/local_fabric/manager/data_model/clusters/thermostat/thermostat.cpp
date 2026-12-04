@@ -101,16 +101,21 @@ bool mode_value(const char *name, uint8_t *out_mode)
 
 bool mode_supported(const state &current, uint8_t mode)
 {
-    if (!(current.flags & kSequenceReported))
+    if (!(current.flags & kSequenceReported)) {
         return false;
-    if (mode == 0)
+    }
+    if (mode == 0) {
         return true;
-    if (mode == 1)
+    }
+    if (mode == 1) {
         return current.sequence >= 4 && (current.flags & kFeaturesReported) && (current.feature_map & UINT32_C(0x20));
-    if (mode == 3)
+    }
+    if (mode == 3) {
         return current.sequence == 0 || current.sequence == 1 || current.sequence >= 4;
-    if (mode == 4)
+    }
+    if (mode == 4) {
         return current.sequence >= 2;
+    }
     return false;
 }
 
@@ -118,22 +123,27 @@ bool setpoint_bounds(const state &current, bool heating, double *minimum, double
 {
     const uint16_t required = kModeReported | (heating ? kHeatingReported | kMinHeatReported | kMaxHeatReported
                                                       : kCoolingReported | kMinCoolReported | kMaxCoolReported);
-    if ((current.flags & required) != required)
+    if ((current.flags & required) != required) {
         return false;
+    }
     int16_t low = heating ? current.min_heat : current.min_cool;
     int16_t high = heating ? current.max_heat : current.max_cool;
     if (current.mode == 1) {
         uint16_t opposite = heating ? kCoolingReported : kHeatingReported;
-        if ((current.flags & (kDeadbandReported | opposite)) != (kDeadbandReported | opposite))
+        if ((current.flags & (kDeadbandReported | opposite)) != (kDeadbandReported | opposite)) {
             return false;
+        }
         int16_t gap = static_cast<int16_t>(current.deadband) * 10;
-        if (heating && high > current.cooling_setpoint - gap)
+        if (heating && high > current.cooling_setpoint - gap) {
             high = current.cooling_setpoint - gap;
-        if (!heating && low < current.heating_setpoint + gap)
+        }
+        if (!heating && low < current.heating_setpoint + gap) {
             low = current.heating_setpoint + gap;
+        }
     }
-    if (low >= high)
+    if (low >= high) {
         return false;
+    }
     *minimum = std::ceil(low / 10.0) / 10.0;
     *maximum = std::floor(high / 10.0) / 10.0;
     return *minimum <= *maximum;
@@ -174,8 +184,9 @@ CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader,
     }
     if (attribute_id == kSequence) {
         ReturnErrorOnFailure(chip::app::DataModel::Decode(reader, current.sequence));
-        if (current.sequence > 5)
+        if (current.sequence > 5) {
             return CHIP_ERROR_INVALID_ARGUMENT;
+        }
         current.flags |= kSequenceReported;
         return CHIP_NO_ERROR;
     }
@@ -221,15 +232,18 @@ property_value property(const cluster_state &storage, size_t i)
         if (s.flags & kModeReported) {
             v.type = property_type::text;
             v.text = mode_name(s.mode);
-            for (uint32_t j = 0; j < 4; j++)
-                if (mode_supported(s, mode_ids[j]))
+            for (uint32_t j = 0; j < 4; j++) {
+                if (mode_supported(s, mode_ids[j])) {
                     v.choices |= 1u << j;
+                }
+            }
         }
         return v;
     }
     bool heating = i == 2;
-    if (i && !(s.flags & (heating ? kHeatingReported : kCoolingReported)))
+    if (i && !(s.flags & (heating ? kHeatingReported : kCoolingReported))) {
         return {};
+    }
     property_value v = {.name = i == 0 ? "local_temperature_c"
                             : heating  ? "heating_setpoint_c"
                                        : "cooling_setpoint_c",
@@ -242,23 +256,30 @@ property_value property(const cluster_state &storage, size_t i)
                               10.0) /
             10.0;
     }
-    if (i && setpoint_bounds(s, heating, &v.action_min, &v.action_max))
+    if (i && setpoint_bounds(s, heating, &v.action_min, &v.action_max)) {
         v.actions = 1;
+    }
     return v;
 }
 uint32_t mode_names(uint16_t mask, const char *(&names)[4])
 {
     uint32_t n = 0;
-    for (uint32_t i = 0; i < 4; ++i)
-        if (mask & (1u << i)) names[n++] = mode_name(mode_ids[i]);
+    for (uint32_t i = 0; i < 4; ++i) {
+        if (mask & (1u << i)) {
+            names[n++] = mode_name(mode_ids[i]);
+        }
+    }
     return n;
 }
 esp_err_t describe_property(const cluster_state &, size_t index, const property_value &v, cJSON *out)
 {
-    if (index != 1)
+    if (index != 1) {
         return json::numeric_schema(out, -273.2, 327.7, 0.1);
+    }
     ESP_RETURN_ON_ERROR(json::enum_schema(out), "thermostat", "mode type");
-    if (v.type == property_type::unknown) return ESP_OK;
+    if (v.type == property_type::unknown) {
+        return ESP_OK;
+    }
     const char *names[4];
     const auto count = mode_names(v.choices, names);
     return json::set_enum_choices(out, cJSON_CreateStringArray(names, count));
@@ -270,14 +291,20 @@ esp_err_t describe_actions(const cluster_state &storage, cJSON *actions)
         const char *names[4];
         const auto count = mode_names(mode.choices, names);
         auto *args = json::add_action(actions, "set_mode");
-        if (!args) return ESP_ERR_NO_MEM;
+        if (!args) {
+            return ESP_ERR_NO_MEM;
+        }
         ESP_RETURN_ON_ERROR(json::add_string_argument(args, "mode", names, count), "thermostat", "mode argument");
     }
     for (uint32_t i : {2u, 3u}) {
         const auto v = property(storage, i);
-        if (!v.actions) continue;
+        if (!v.actions) {
+            continue;
+        }
         auto *args = json::add_action(actions, i == 2 ? "set_heating_setpoint" : "set_cooling_setpoint");
-        if (!args) return ESP_ERR_NO_MEM;
+        if (!args) {
+            return ESP_ERR_NO_MEM;
+        }
         ESP_RETURN_ON_ERROR(json::add_number_argument(args, "temperature_c", v.action_min, v.action_max, 0.1, "celsius"),
                             "thermostat", "setpoint argument");
     }
@@ -286,7 +313,7 @@ esp_err_t describe_actions(const cluster_state &storage, cJSON *actions)
 
 
 esp_err_t write(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id, uint32_t attribute_id,
-                const fabric_core_value_t &value, fabric_core_completion_cb_t completion_cb, void *user_ctx)
+                const fabric_core_value_t &value, fabric_completion_cb_t completion_cb, void *user_ctx)
 {
     const fabric_core_attribute_path_t path = {
         .endpoint = {.node_id = node_id, .endpoint_id = endpoint_id},
@@ -297,7 +324,7 @@ esp_err_t write(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_i
 }
 
 esp_err_t invoke_action(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id, const cluster_state *storage,
-                        const char *action, const cJSON *arguments, fabric_core_completion_cb_t completion_cb,
+                        const char *action, const cJSON *arguments, fabric_completion_cb_t completion_cb,
                         void *user_ctx)
 {
     if (!core || !action || !cJSON_IsObject(arguments)) {
@@ -307,11 +334,13 @@ esp_err_t invoke_action(fabric_core_handle_t core, uint64_t node_id, uint16_t en
     const cJSON *argument = nullptr;
     if (!strcmp(action, "set_mode")) {
         argument = json::only(arguments, "mode");
-        if (!cJSON_IsString(argument))
+        if (!cJSON_IsString(argument)) {
             return ESP_ERR_INVALID_ARG;
+        }
         uint8_t mode = 0;
-        if (!mode_value(argument->valuestring, &mode) || !mode_supported(current, mode))
+        if (!mode_value(argument->valuestring, &mode) || !mode_supported(current, mode)) {
             return ESP_ERR_INVALID_ARG;
+        }
         const fabric_core_value_t value = {
             .type = FABRIC_CORE_VALUE_UNSIGNED,
             .data = {.unsigned_value = mode},
@@ -327,8 +356,9 @@ esp_err_t invoke_action(fabric_core_handle_t core, uint64_t node_id, uint16_t en
         return ESP_ERR_NOT_FOUND;
     }
     double minimum = 0, maximum = 0;
-    if (!setpoint_bounds(current, attribute_id == kHeatingSetpoint, &minimum, &maximum))
+    if (!setpoint_bounds(current, attribute_id == kHeatingSetpoint, &minimum, &maximum)) {
         return ESP_ERR_NOT_SUPPORTED;
+    }
     double temperature = 0;
     if (!json::number(json::only(arguments, "temperature_c"), minimum, maximum, &temperature) ||
         std::fabs(temperature * 10 - std::round(temperature * 10)) > 1e-7) {
