@@ -219,7 +219,7 @@ bool hsv_to_xy(uint32_t hue_degrees, uint32_t saturation_percent, uint16_t *out_
     double red = 0.0;
     double green = 0.0;
     double blue = 0.0;
-    switch (static_cast<unsigned>(hue) % 6U) {
+    switch (static_cast<uint8_t>(hue) % 6U) {
     case 0:
         red = chroma;
         green = intermediate;
@@ -324,10 +324,10 @@ esp_err_t invoke_color(fabric_core_handle_t core, uint64_t node_id, uint16_t end
     int length = -1;
     if ((color.feature_map & kHueSaturationFeature) != 0) {
         command_id = UINT32_C(0x0006);
-        const unsigned matter_hue =
-            static_cast<unsigned>(std::min<long>(254L, std::lround(static_cast<double>(hue) * 255.0 / 360.0)));
-        const unsigned matter_saturation =
-            static_cast<unsigned>(std::lround(static_cast<double>(saturation) * 254.0 / 100.0));
+        const uint8_t matter_hue =
+            static_cast<uint8_t>(std::min(254L, std::lround(static_cast<double>(hue) * 255.0 / 360.0)));
+        const uint8_t matter_saturation =
+            static_cast<uint8_t>(std::lround(static_cast<double>(saturation) * 254.0 / 100.0));
         length = snprintf(command, sizeof(command),
                           "{\"0:U8\":%u,\"1:U8\":%u,\"2:U16\":0,"
                           "\"3:U8\":0,\"4:U8\":0}",
@@ -379,7 +379,7 @@ esp_err_t invoke_temperature(fabric_core_handle_t core, uint64_t node_id, uint16
     return submit_command(core, node_id, endpoint_id, UINT32_C(0x000a), command, completion_cb, user_ctx);
 }
 
-property_value property(const cluster_state &storage, unsigned i)
+property_value property(const cluster_state &storage, size_t i)
 {
     const auto &s = *reinterpret_cast<const state *>(storage.bytes);
     if (i < 2) {
@@ -404,14 +404,14 @@ property_value property(const cluster_state &storage, unsigned i)
             .action_min = double(low),
             .action_max = double(high)};
 }
-esp_err_t describe_property(const cluster_state &, unsigned, const property_value &v, cJSON *out)
+esp_err_t describe_property(const cluster_state &, size_t, const property_value &v, cJSON *out)
 {
     return json::numeric_schema(out, v.action_min, v.action_max);
 }
 esp_err_t describe_actions(const cluster_state &storage, cJSON *actions)
 {
     cJSON *args = nullptr;
-    for (unsigned i = 0; i < 3; i++) {
+    for (uint32_t i = 0; i < 3; i++) {
         auto v = property(storage, i);
         if (!v.name)
             continue;

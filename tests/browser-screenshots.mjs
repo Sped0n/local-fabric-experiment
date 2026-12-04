@@ -165,7 +165,7 @@ try {
     );
     if (size === "compact-desktop") continue;
     const device = await js(
-      "return (document.querySelector('.tile-icon[data-kind=light]')?.closest('.device-card')??document.querySelector('.device-card')).querySelector('a').hash",
+      "return (document.querySelector('.tile-icon[data-type=light]')?.closest('.device-card')??document.querySelector('.device-card')).querySelector('a').hash",
     );
     await route(device, ".device-detail");
     await shot(size + "-detail");

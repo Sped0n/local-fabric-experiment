@@ -1,4 +1,5 @@
 #include "mcp.h"
+#include <inttypes.h>
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
@@ -14,7 +15,7 @@ esp_err_t mcp_unavailable(httpd_req_t *req)
 static size_t quoted_capacity(const char *text)
 {
     size_t n = 2;
-    for (const unsigned char *p = (const unsigned char *)text; *p; ++p) {
+    for (const uint8_t *p = (const uint8_t *)text; *p; ++p) {
         if (n > INT_MAX - 6)
             return SIZE_MAX;
         if (*p < 32)
@@ -83,10 +84,10 @@ char *mcp_text_reply(const char *id, const char *const prefix[], size_t count, c
 {
     return text ? build_reply(id, "result", prefix, count, text) : NULL;
 }
-esp_err_t mcp_error(httpd_req_t *r, const char *id, int code, const char *message)
+esp_err_t mcp_error(httpd_req_t *r, const char *id, int32_t code, const char *message)
 {
     char error[180]; // Messages here are static, not request data.
-    snprintf(error, sizeof(error), "{\"code\":%d,\"message\":\"%s\"}", code, message);
+    snprintf(error, sizeof(error), "{\"code\":%" PRId32 ",\"message\":\"%s\"}", code, message);
     httpd_resp_set_status(r, code == -32601 ? "404 Not Found" : "400 Bad Request");
     const char *part = error;
     return mcp_send_reply(r, build_reply(id, "error", &part, 1, NULL));
@@ -102,9 +103,9 @@ static bool matches(httpd_req_t *r, const char *header, const char *expected, en
         return false;
     if (mode == HEADER_ENCODED && !strncmp(value, "=?base64?", 9)) {
         size_t len = strlen(value), n = 0;
-        unsigned char bytes[192];
+        uint8_t bytes[192];
         return len >= 11 && !strcmp(value + len - 2, "?=") &&
-            mbedtls_base64_decode(bytes, sizeof(bytes), &n, (unsigned char *)value + 9, len - 11) == 0 &&
+            mbedtls_base64_decode(bytes, sizeof(bytes), &n, (uint8_t *)value + 9, len - 11) == 0 &&
             n == strlen(expected) && !memcmp(bytes, expected, n);
     }
     return !strcmp(value, expected);
@@ -170,7 +171,7 @@ static esp_err_t dispatch(httpd_req_t *r, const cJSON *obj, const char *id)
 // Bound recursion before cJSON enters its parser on the HTTP server stack.
 static bool shallow_json(const char *s, size_t len)
 {
-    unsigned depth = 0;
+    uint32_t depth = 0;
     bool quoted = false;
     for (size_t i = 0; i < len; i++) {
         char c = s[i];

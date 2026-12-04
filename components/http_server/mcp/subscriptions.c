@@ -16,15 +16,15 @@ typedef struct {
 } exact_t;
 typedef struct {
     exact_t *exact;
-    unsigned count, devices, changed_devices;
+    uint32_t count, devices, changed_devices;
     httpd_req_t *req;
     int fd;
-    unsigned interests, dirty;
+    uint32_t interests, dirty;
     char *id, *ack;
 } stream_t;
 static stream_t streams[6];
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
-static void changed(unsigned mask)
+static void changed(uint32_t mask)
 {
     portENTER_CRITICAL(&lock);
     for (size_t i = 0; i < 6; i++) streams[i].dirty |= streams[i].interests & mask;
@@ -42,9 +42,9 @@ static void rules_changed(fabric_automation_view_t view)
                                                         : MCP_RULES));
 }
 #endif
-static void devices_changed(void *ctx, unsigned views, uint32_t devices)
+static void devices_changed(void *ctx, uint32_t views, uint32_t devices)
 {
-    unsigned mask = (views & FABRIC_DEVICE_METADATA ? 1u << MCP_METADATA : 0) |
+    uint32_t mask = (views & FABRIC_DEVICE_METADATA ? 1u << MCP_METADATA : 0) |
         (views & FABRIC_DEVICE_STATE ? 1u << MCP_STATE : 0) | (views & FABRIC_DEVICE_ACTIVITY ? 1u << MCP_ACTIVITY : 0);
     portENTER_CRITICAL(&lock);
     for (size_t i = 0; i < 6; i++) {
@@ -64,7 +64,7 @@ esp_err_t mcp_subscriptions_start(fabric_manager_handle_t manager, fabric_automa
 }
 static void clear_filter(stream_t *s)
 {
-    for (unsigned i = 0; i < s->count; i++) {
+    for (uint32_t i = 0; i < s->count; i++) {
         free(s->exact[i].uri);
         cJSON_Delete(s->exact[i].previous);
     }
@@ -112,18 +112,18 @@ static void stream_loop(void *arg)
     esp_err_t err = notify(s, "subscriptions/acknowledged", s->ack);
     free(s->ack);
     s->ack = NULL;
-    unsigned ticks = 0;
+    uint32_t ticks = 0;
     while (err == ESP_OK) {
         vTaskDelay(pdMS_TO_TICKS(100));
         portENTER_CRITICAL(&lock);
-        unsigned devices = s->changed_devices;
+        uint32_t devices = s->changed_devices;
         s->changed_devices = 0;
-        unsigned dirty = s->dirty;
+        uint32_t dirty = s->dirty;
         s->dirty = 0;
         portEXIT_CRITICAL(&lock);
         if (ticks % 50 == 49)
             dirty |= s->interests & (1u << MCP_STATUS);
-        for (unsigned i = 0; i < s->count && err == ESP_OK; i++) {
+        for (uint32_t i = 0; i < s->count && err == ESP_OK; i++) {
             exact_t *e = &s->exact[i];
             if (!(devices & (1u << (e->path.device % 32))))
                 continue;
@@ -141,7 +141,7 @@ static void stream_loop(void *arg)
             cJSON_Delete(e->previous);
             e->previous = now;
         }
-        for (int i = 0; i < MCP_RESOURCE_COUNT && err == ESP_OK; i++)
+        for (size_t i = 0; i < MCP_RESOURCE_COUNT && err == ESP_OK; i++)
             if (dirty & (1u << i)) {
                 char uri[64];
                 snprintf(uri, sizeof(uri), "\"uri\":\"%s\"", mcp_resource_uris[i]);
@@ -163,7 +163,7 @@ esp_err_t mcp_subscriptions_listen(httpd_req_t *r, const char *id, const cJSON *
         return mcp_error(r, id, -32602, "Invalid notifications filter");
     stream_t *s = NULL;
     portENTER_CRITICAL(&lock);
-    for (unsigned i = 0; i < 6; i++)
+    for (uint32_t i = 0; i < 6; i++)
         if (!streams[i].req) {
             s = &streams[i];
             break;
@@ -186,7 +186,7 @@ esp_err_t mcp_subscriptions_listen(httpd_req_t *r, const char *id, const cJSON *
             cJSON_Delete(accepted);
             return mcp_error(r, id, -32602, "Expected resource URI");
         }
-        int index = mcp_resource_index(uri);
+        int32_t index = mcp_resource_index(uri);
         if (index >= 0) {
             if (slot.interests & (1u << index))
                 continue;
@@ -196,7 +196,7 @@ esp_err_t mcp_subscriptions_listen(httpd_req_t *r, const char *id, const cJSON *
             if (!mcp_property_path(uri, &path))
                 continue;
             bool duplicate = false;
-            for (unsigned j = 0; j < slot.count; j++)
+            for (uint32_t j = 0; j < slot.count; j++)
                 if (!strcmp(slot.exact[j].uri, uri))
                     duplicate = true;
             if (duplicate)

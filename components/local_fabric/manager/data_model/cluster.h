@@ -26,7 +26,7 @@ inline property_value boolean_property(const cluster_state &storage, const char 
 
 using decode_attribute_fn = CHIP_ERROR (*)(uint32_t attribute_id, chip::TLV::TLVReader &reader, cluster_state *state);
 // Describe one normalized property. Its value and unit are written by the shared JSON encoder.
-using describe_property_fn = esp_err_t (*)(const cluster_state &, unsigned, const property_value &, cJSON *descriptor);
+using describe_property_fn = esp_err_t (*)(const cluster_state &, size_t, const property_value &, cJSON *descriptor);
 using describe_actions_fn = esp_err_t (*)(const cluster_state &, cJSON *actions);
 using invoke_action_fn = esp_err_t (*)(fabric_core_handle_t core, uint64_t node_id, uint16_t endpoint_id,
                                        const cluster_state *state, const char *action, const cJSON *arguments,
@@ -44,8 +44,8 @@ struct cluster_adapter {
     describe_property_fn describe_property;
     describe_actions_fn describe_actions = nullptr;
     invoke_action_fn invoke_action;
-    property_value (*property)(const cluster_state &, unsigned index);
-    unsigned property_count = 1;
+    property_value (*property)(const cluster_state &, size_t index);
+    size_t property_count = 1;
 };
 
 const cluster_adapter *cluster_at(size_t index);
@@ -55,10 +55,10 @@ size_t cluster_index(uint32_t cluster_id); // Returns cluster_count() for an unr
 namespace json {
 // Schema keys, types and units are static adapter strings; JSON may borrow them.
 cJSON *scalar(const property_value &value);
-cJSON *descriptor(const cluster_adapter &adapter, const cluster_state &state, unsigned index,
+cJSON *descriptor(const cluster_adapter &adapter, const cluster_state &state, size_t index,
                   const property_value &value, bool online);
 esp_err_t encode_cluster(const cluster_adapter &adapter, const cluster_state &state, cJSON *properties, cJSON *actions);
-esp_err_t boolean_schema(const cluster_state &, unsigned, const property_value &, cJSON *out);
+esp_err_t boolean_schema(const cluster_state &, size_t, const property_value &, cJSON *out);
 esp_err_t numeric_schema(cJSON *out, double min, double max, double step = 1);
 esp_err_t enum_schema(cJSON *out);
 esp_err_t set_enum_choices(cJSON *descriptor, cJSON *choices);

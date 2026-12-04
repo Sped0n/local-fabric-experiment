@@ -28,7 +28,7 @@ constexpr uint32_t kServerListAttributeId = UINT32_C(0x0001);
 constexpr uint32_t kPartsListAttributeId = UINT32_C(0x0003);
 constexpr uint32_t kTagListAttributeId = UINT32_C(0x0004);
 
-int endpoint_index(data_model::report &transaction, uint16_t id)
+int32_t endpoint_index(data_model::report &transaction, uint16_t id)
 {
     for (size_t i = 0; i < transaction.endpoint_count; i++)
         if (transaction.endpoint_ids[i] == id)
@@ -40,7 +40,7 @@ int endpoint_index(data_model::report &transaction, uint16_t id)
 }
 data_model::reported_endpoint *get_endpoint(data_model::report &transaction, uint16_t id)
 {
-    int i = endpoint_index(transaction, id);
+    int32_t i = endpoint_index(transaction, id);
     return i < 0 ? nullptr : &transaction.descriptor->endpoints[i];
 }
 
@@ -151,7 +151,7 @@ CHIP_ERROR decode_tag_list(chip::TLV::TLVReader &reader, char (&label)[MANAGER_E
             if (length && length < sizeof(label)) {
                 bool printable = true;
                 for (size_t index = 0; index < length; ++index) {
-                    if (static_cast<unsigned char>(first[index]) < 0x20 || first[index] == 0x7f)
+                    if (static_cast<uint8_t>(first[index]) < 0x20 || first[index] == 0x7f)
                         printable = false;
                 }
                 if (printable) {
@@ -356,7 +356,7 @@ esp_err_t commit_snapshot(fabric_manager_handle_t manager, const data_model::rep
         if (error == ESP_OK) {
             data_model::device_set previous = manager->set;
             manager->set = replacement;
-            unsigned views = FABRIC_DEVICE_STATE; // Includes properties removed by this replacement.
+            uint32_t views = FABRIC_DEVICE_STATE; // Includes properties removed by this replacement.
             if (identities_changed)
                 views |= FABRIC_DEVICE_METADATA;
             manager_signal_changes(manager, {views, UINT32_MAX});

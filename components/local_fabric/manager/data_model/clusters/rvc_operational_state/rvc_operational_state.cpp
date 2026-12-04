@@ -109,7 +109,7 @@ CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader,
     return CHIP_NO_ERROR;
 }
 
-property_value property(const cluster_state &storage, unsigned)
+property_value property(const cluster_state &storage, size_t)
 {
     const auto &s = *reinterpret_cast<const state *>(storage.bytes);
     return {.name = "state",
@@ -118,7 +118,7 @@ property_value property(const cluster_state &storage, unsigned)
             .actions = s.command_mask,
             .text = state_name(s.value)};
 }
-esp_err_t describe_property(const cluster_state &, unsigned, const property_value &current, cJSON *out)
+esp_err_t describe_property(const cluster_state &, size_t, const property_value &current, cJSON *out)
 {
     ESP_RETURN_ON_ERROR(json::enum_schema(out), "rvc_operational_state", "state type");
     const char *choices[11];

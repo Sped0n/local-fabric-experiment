@@ -522,11 +522,11 @@
     background: #233039;
     color: #8fc9d5;
   }
-  .tile-icon[data-kind="light"] {
+  .tile-icon[data-type="light"] {
     background: #332d23;
     color: #e7bd6a;
   }
-  .tile-icon[data-kind="rvc"],
+  .tile-icon[data-type="rvc"],
   .rule-icon {
     background: #2b2736;
     color: #c2a9d8;

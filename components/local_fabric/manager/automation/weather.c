@@ -1,4 +1,5 @@
 #include "weather.h"
+#include <inttypes.h>
 #include "cJSON.h"
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
@@ -71,7 +72,7 @@ esp_err_t weather_set_location(weather_t w, const weather_location_t *loc)
         w->cache.location = loc ? *loc : (weather_location_t){0};
         if (moved) {
             ++w->generation;
-            for (unsigned i = 0; i < WEATHER_COUNT; i++) {
+            for (uint32_t i = 0; i < WEATHER_COUNT; i++) {
                 w->cache.readings[i].observed = 0;
                 w->cache.readings[i].baseline_id++;
             }
@@ -104,8 +105,8 @@ static cJSON *fetch(const char *url)
         }
     }
     if (!doc)
-        ESP_LOGW("weather", "HTTP %d, length %lld", esp_http_client_get_status_code(http),
-                 (long long)esp_http_client_get_content_length(http));
+        ESP_LOGW("weather", "HTTP %d, length %" PRId64, esp_http_client_get_status_code(http),
+                 esp_http_client_get_content_length(http));
     esp_http_client_cleanup(http);
     return doc;
 }
@@ -122,7 +123,7 @@ static void refresh(weather_t w, const weather_location_t *loc, uint32_t gen, bo
     time_t now = time(NULL);
     // Keep the provider timestamp even before SNTP. Once wall time is valid, reject future outliers.
     if (timestamp > 0 && timestamp < 4102444800.0 && (now < 1577836800 || timestamp <= now + 600)) {
-        for (unsigned i = air ? WEATHER_AQI : WEATHER_TEMPERATURE; i < (air ? WEATHER_COUNT : WEATHER_AQI); i++) {
+        for (uint32_t i = air ? WEATHER_AQI : WEATHER_TEMPERATURE; i < (air ? WEATHER_COUNT : WEATHER_AQI); i++) {
             double v = cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(current, keys[i]));
             if (!isfinite(v))
                 continue;
@@ -222,7 +223,7 @@ char *weather_json(weather_t w)
             cJSON_AddNumberToObject(loc, "latitude", s.location.latitude) &&
             cJSON_AddNumberToObject(loc, "longitude", s.location.longitude);
     }
-    for (unsigned i = 0; ok && i < WEATHER_COUNT; i++) {
+    for (uint32_t i = 0; ok && i < WEATHER_COUNT; i++) {
         if (!s.readings[i].observed)
             continue;
         cJSON *v = cJSON_AddObjectToObject(root, weather_keys[i]);

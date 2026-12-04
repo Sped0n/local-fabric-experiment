@@ -1,4 +1,5 @@
 #include "console.h"
+#include <stdint.h>
 #include "cJSON.h"
 #include "esp_console.h"
 #include "esp_http_client.h"
@@ -7,7 +8,7 @@
 
 #include "fabric_http.h"
 #define VERSION "2026-07-28"
-static int request_id;
+static uint32_t request_id;
 
 static esp_err_t response(esp_http_client_event_t *event)
 {

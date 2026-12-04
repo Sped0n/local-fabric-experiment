@@ -42,7 +42,7 @@ typedef struct {
 } fabric_property_path_t;
 typedef enum { FABRIC_DEVICE_METADATA = 1, FABRIC_DEVICE_STATE = 2, FABRIC_DEVICE_ACTIVITY = 4 } fabric_device_view_t;
 // Under the Manager lock: signal only. Views is a bitmask; devices is a hint (IDs modulo 32).
-typedef void (*fabric_change_signal_t)(void *ctx, unsigned views, uint32_t devices);
+typedef void (*fabric_change_signal_t)(void *ctx, uint32_t views, uint32_t devices);
 esp_err_t fabric_manager_add_signal(fabric_manager_handle_t manager, fabric_change_signal_t notify, void *ctx);
 void fabric_manager_remove_signal(fabric_manager_handle_t manager, fabric_change_signal_t notify, void *ctx);
 // Owned semantic descriptor; an offline property has a null value.

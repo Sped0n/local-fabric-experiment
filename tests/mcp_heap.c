@@ -18,7 +18,7 @@
 #include "freertos/task.h"
 
 static _Atomic(TaskHandle_t) measured_task;
-static atomic_uint calls, requested;
+static _Atomic(uint32_t) calls, requested;
 
 // The IDF hook can run in an ISR. Never allocate, lock, or log here.
 void esp_heap_trace_alloc_hook(void *ptr, size_t size, uint32_t caps)
@@ -55,11 +55,12 @@ static void measure(esp_http_client_handle_t client, const char *uri)
     ESP_ERROR_CHECK(esp_http_client_set_header(client, "Mcp-Name", uri));
     ESP_ERROR_CHECK(esp_http_client_set_post_field(client, body, size));
     // Warm the persistent connection first. Validate the complete nested JSON outside the measured interval.
-    unsigned sum_calls = 0, sum_bytes = 0, peak = 0, internal_peak = 0, hash = 0;
+    uint32_t sum_calls = 0, sum_bytes = 0, hash = 0;
+    size_t peak = 0, internal_peak = 0;
     int64_t sum_us = 0;
-    for (unsigned i = 0; i <= 8; ++i) {
+    for (uint32_t i = 0; i <= 8; ++i) {
         length = 0;
-        unsigned start_calls = calls, start_bytes = requested;
+        uint32_t start_calls = calls, start_bytes = requested;
         ESP_ERROR_CHECK(heap_caps_monitor_local_minimum_free_size_start());
         const size_t start = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
         const uint32_t internal_caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
@@ -79,8 +80,8 @@ static void measure(esp_http_client_handle_t client, const char *uri)
         assert(text && !strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(item, "uri")), uri));
         cJSON *payload = cJSON_ParseWithOpts(text, NULL, true);
         assert(payload);
-        unsigned fingerprint = 2166136261u;
-        for (const unsigned char *p = (const unsigned char *)text; *p; ++p)
+        uint32_t fingerprint = 2166136261u;
+        for (const uint8_t *p = (const uint8_t *)text; *p; ++p)
             fingerprint = (fingerprint ^ *p) * 16777619u;
         cJSON_Delete(payload);
         cJSON_Delete(msg);
@@ -96,8 +97,8 @@ static void measure(esp_http_client_handle_t client, const char *uri)
         }
         hash = fingerprint;
     }
-    ESP_LOGI("heap", "%s: calls=%u bytes=%u peak_psram=%u peak_internal=%u time_us=%lld payload_hash=%08x", uri,
-             sum_calls / 8, sum_bytes / 8, peak, internal_peak, (long long)(sum_us / 8), hash);
+    ESP_LOGI("heap", "%s: calls=%" PRIu32 " bytes=%" PRIu32 " peak_psram=%zu peak_internal=%zu time_us=%" PRId64 " payload_hash=%08" PRIx32, uri,
+             sum_calls / 8, sum_bytes / 8, peak, internal_peak, (sum_us / 8), hash);
 }
 // Exercise the heap fallback for long request IDs and a tool reply with nested, escaped text.
 static void check_tool_reply(esp_http_client_handle_t client, fabric_manager_handle_t manager, uint32_t device)
@@ -158,8 +159,9 @@ static void measure_rule(fabric_manager_handle_t manager, fabric_automation_t au
     vTaskDelay(pdMS_TO_TICKS(100));
     measured_task = xTaskGetHandle("fabric_rules");
     assert(measured_task);
-    unsigned start_calls = calls, start_bytes = requested, peak = 0;
-    for (unsigned i = 0; i < 8; i++) {
+    uint32_t start_calls = calls, start_bytes = requested;
+    size_t peak = 0;
+    for (uint32_t i = 0; i < 8; i++) {
         ESP_ERROR_CHECK(heap_caps_monitor_local_minimum_free_size_start());
         size_t before = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
         report_pressure(manager, 1010 + (i % 2));
@@ -169,7 +171,7 @@ static void measure_rule(fabric_manager_handle_t manager, fabric_automation_t au
         if (before > low && before - low > peak)
             peak = before - low;
     }
-    ESP_LOGI("heap", "report to hook: eval_calls=%u eval_bytes=%u peak_psram=%u", (calls - start_calls) / 8,
+    ESP_LOGI("heap", "report to hook: eval_calls=%" PRIu32 " eval_bytes=%" PRIu32 " peak_psram=%zu", (calls - start_calls) / 8,
              (requested - start_bytes) / 8, peak);
     measured_task = NULL;
     char *json = NULL;
@@ -177,7 +179,7 @@ static void measure_rule(fabric_manager_handle_t manager, fabric_automation_t au
     cJSON *history = cJSON_Parse(json);
     free(json);
     const cJSON *rows = cJSON_GetObjectItem(history, "finished");
-    for (unsigned i = 0; i < 8; i++) {
+    for (uint32_t i = 0; i < 8; i++) {
         const cJSON *row = cJSON_GetArrayItem(rows, i);
         assert(row && cJSON_GetNumberValue(cJSON_GetObjectItem(row, "rule_id")) == v.id &&
                !strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(row, "outcome")), "completed"));
@@ -210,7 +212,7 @@ void mcp_heap_profile(fabric_manager_handle_t manager, fabric_automation_t autom
              "fabric://devices/%" PRIu32 "/endpoints/1/clusters/thermostat/properties/local_temperature_c", device);
     const char *uris[] = {"fabric://devices/metadata", "fabric://devices/state", property, "fabric://activity",
                           "fabric://automation/rules"};
-    for (unsigned i = 0; i < sizeof(uris) / sizeof(*uris); i++) measure(client, uris[i]);
+    for (uint32_t i = 0; i < sizeof(uris) / sizeof(*uris); i++) measure(client, uris[i]);
     check_tool_reply(client, manager, device);
     ESP_ERROR_CHECK(esp_http_client_cleanup(client));
     measure_rule(manager, automation, device, report_pressure);
@@ -228,8 +230,8 @@ void mcp_heap_profile(fabric_manager_handle_t manager, fabric_automation_t autom
         ESP_ERROR_CHECK(
             fabric_automation_write(automation, (fabric_rule_version_t){0}, rule, &versions[i], why, sizeof(why)));
     vTaskDelay(pdMS_TO_TICKS(100));
-    ESP_LOGI("heap", "8 disabled rules: retained PSRAM %d B",
-             (int)(before - heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
+    ESP_LOGI("heap", "8 disabled rules: retained PSRAM %" PRId64 " B",
+             (int64_t)before - heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     for (size_t i = 0; i < 8; ++i)
         ESP_ERROR_CHECK(fabric_automation_write(automation, versions[i], NULL, &versions[i], why, sizeof(why)));
     assert(calls > 0);

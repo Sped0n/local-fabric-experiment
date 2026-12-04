@@ -40,7 +40,7 @@ CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader,
     return CHIP_NO_ERROR;
 }
 
-property_value property(const cluster_state &storage, unsigned)
+property_value property(const cluster_state &storage, size_t)
 {
     const auto &s = *reinterpret_cast<const state *>(storage.bytes);
     return {.name = "level_percent",
@@ -48,7 +48,7 @@ property_value property(const cluster_state &storage, unsigned)
             .type = s.known ? property_type::number : property_type::unknown,
             .number = double(std::max<uint32_t>(1, (uint32_t(s.level) * 100U + 127U) / 254U))};
 }
-esp_err_t describe_property(const cluster_state &, unsigned, const property_value &, cJSON *out)
+esp_err_t describe_property(const cluster_state &, size_t, const property_value &, cJSON *out)
 {
     return json::numeric_schema(out, 0, 100);
 }
@@ -73,8 +73,8 @@ esp_err_t invoke_action(fabric_core_handle_t core, uint64_t node_id, uint16_t en
     if (!json::integer(json::only(arguments, "level_percent"), 1, 100, &percent)) {
         return ESP_ERR_INVALID_ARG;
     }
-    const unsigned level =
-        static_cast<unsigned>(std::max<long>(1L, std::lround(static_cast<double>(percent) * 254.0 / 100.0)));
+    const uint8_t level =
+        static_cast<uint8_t>(std::max(1L, std::lround(static_cast<double>(percent) * 254.0 / 100.0)));
     char command[96] = {};
     const int length = snprintf(command, sizeof(command), "{\"0:U8\":%u,\"1:NULL\":null,\"2:U8\":0,\"3:U8\":0}", level);
     if (length < 0 || static_cast<size_t>(length) >= sizeof(command)) {

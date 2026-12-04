@@ -95,7 +95,7 @@ CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader,
     return CHIP_ERROR_NOT_FOUND;
 }
 
-property_value property(const cluster_state &storage, unsigned i)
+property_value property(const cluster_state &storage, size_t i)
 {
     const auto &s = *reinterpret_cast<const state *>(storage.bytes);
     if (i) {
@@ -112,21 +112,21 @@ property_value property(const cluster_state &storage, unsigned i)
         v.text = mode_name(s.mode);
         if (s.flags & kSequenceReported) {
             v.actions = 1;
-            for (unsigned j = 0; j < 7; j++)
+            for (uint32_t j = 0; j < 7; j++)
                 if (mode_supported(s, j))
                     v.choices |= 1u << j;
         }
     }
     return v;
 }
-unsigned mode_names(uint16_t mask, const char *(&names)[7])
+uint32_t mode_names(uint16_t mask, const char *(&names)[7])
 {
-    unsigned n = 0;
-    for (unsigned i = 0; i < 7; ++i)
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < 7; ++i)
         if (mask & (1u << i)) names[n++] = mode_name(i);
     return n;
 }
-esp_err_t describe_property(const cluster_state &, unsigned index, const property_value &v, cJSON *out)
+esp_err_t describe_property(const cluster_state &, size_t index, const property_value &v, cJSON *out)
 {
     if (index == 1)
         return json::numeric_schema(out, 0, 100);

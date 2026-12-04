@@ -29,7 +29,7 @@ CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader,
     current.half_percent = value.IsNull() ? 0 : value.Value();
     return CHIP_NO_ERROR;
 }
-property_value property(const cluster_state &storage, unsigned)
+property_value property(const cluster_state &storage, size_t)
 {
     const auto &s = *reinterpret_cast<const state *>(storage.bytes);
     return {.name = "battery_percent",
@@ -37,7 +37,7 @@ property_value property(const cluster_state &storage, unsigned)
             .type = s.known ? property_type::number : property_type::unknown,
             .number = s.half_percent / 2.0};
 }
-esp_err_t describe_property(const cluster_state &, unsigned, const property_value &, cJSON *out)
+esp_err_t describe_property(const cluster_state &, size_t, const property_value &, cJSON *out)
 {
     return json::numeric_schema(out, 0, 100, 0.5);
 }

@@ -22,7 +22,7 @@ bool has_device_type(const data_model::report &report, uint16_t endpoint_id, uin
         if (report.endpoint_ids[i] != endpoint_id)
             continue;
         const auto &endpoint = report.descriptor->endpoints[i];
-        for (unsigned j = 0; j < endpoint.device_type_count; ++j)
+        for (uint32_t j = 0; j < endpoint.device_type_count; ++j)
             if (endpoint.device_types[j] == device_type)
                 return true;
         break;
@@ -113,7 +113,7 @@ bool resolve_root(const data_model::report &report, uint16_t endpoint_id, uint16
     return false;
 }
 
-int type_priority(const char *type)
+uint8_t type_priority(const char *type)
 {
     if (!strcmp(type, "rvc"))
         return 90;

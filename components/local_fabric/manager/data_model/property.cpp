@@ -1,16 +1,16 @@
 #include <cstring>
 #include "manager/manager.h"
 
-unsigned data_model::record_changes(device_activity_t *history, uint32_t device, uint16_t endpoint,
+uint32_t data_model::record_changes(device_activity_t *history, uint32_t device, uint16_t endpoint,
                                     const cluster_adapter &adapter, const cluster_state &before,
                                     const cluster_state &after)
 {
     // Mode labels/tags are public immutable metadata, not changes to the selected value.
-    unsigned changes = before.metadata.get() != after.metadata.get() &&
+    uint32_t changes = before.metadata.get() != after.metadata.get() &&
             !cJSON_Compare(before.metadata.get(), after.metadata.get(), true)
         ? FABRIC_DEVICE_STATE
         : 0;
-    for (unsigned i = 0; i < adapter.property_count; i++) {
+    for (size_t i = 0; i < adapter.property_count; i++) {
         const auto a = adapter.property(before, i), b = adapter.property(after, i);
         if (!a.name && !b.name)
             continue;

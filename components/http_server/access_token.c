@@ -56,9 +56,9 @@ bool fabric_http_authorized(httpd_req_t *req)
     char value[FABRIC_HTTP_AUTHORIZATION_SIZE];
     if (httpd_req_get_hdr_value_len(req, "Authorization") == sizeof(value) - 1 &&
         httpd_req_get_hdr_value_str(req, "Authorization", value, sizeof(value)) == ESP_OK) {
-        unsigned diff = 0;
+        uint8_t diff = 0;
         // Both buffers are fixed length; don't stop at the first incorrect byte.
-        for (size_t i = 0; i < sizeof(value) - 1; i++) diff |= (unsigned char)value[i] ^ (unsigned char)current[i];
+        for (size_t i = 0; i < sizeof(value) - 1; i++) diff |= (uint8_t)value[i] ^ (uint8_t)current[i];
         if (!diff)
             return true;
     }

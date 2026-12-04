@@ -213,7 +213,7 @@ CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader,
 }
 
 static constexpr uint8_t mode_ids[] = {0, 1, 3, 4};
-property_value property(const cluster_state &storage, unsigned i)
+property_value property(const cluster_state &storage, size_t i)
 {
     const auto &s = *reinterpret_cast<const state *>(storage.bytes);
     if (i == 1) {
@@ -221,7 +221,7 @@ property_value property(const cluster_state &storage, unsigned i)
         if (s.flags & kModeReported) {
             v.type = property_type::text;
             v.text = mode_name(s.mode);
-            for (unsigned j = 0; j < 4; j++)
+            for (uint32_t j = 0; j < 4; j++)
                 if (mode_supported(s, mode_ids[j]))
                     v.choices |= 1u << j;
         }
@@ -246,14 +246,14 @@ property_value property(const cluster_state &storage, unsigned i)
         v.actions = 1;
     return v;
 }
-unsigned mode_names(uint16_t mask, const char *(&names)[4])
+uint32_t mode_names(uint16_t mask, const char *(&names)[4])
 {
-    unsigned n = 0;
-    for (unsigned i = 0; i < 4; ++i)
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < 4; ++i)
         if (mask & (1u << i)) names[n++] = mode_name(mode_ids[i]);
     return n;
 }
-esp_err_t describe_property(const cluster_state &, unsigned index, const property_value &v, cJSON *out)
+esp_err_t describe_property(const cluster_state &, size_t index, const property_value &v, cJSON *out)
 {
     if (index != 1)
         return json::numeric_schema(out, -273.2, 327.7, 0.1);
@@ -273,7 +273,7 @@ esp_err_t describe_actions(const cluster_state &storage, cJSON *actions)
         if (!args) return ESP_ERR_NO_MEM;
         ESP_RETURN_ON_ERROR(json::add_string_argument(args, "mode", names, count), "thermostat", "mode argument");
     }
-    for (unsigned i : {2u, 3u}) {
+    for (uint32_t i : {2u, 3u}) {
         const auto v = property(storage, i);
         if (!v.actions) continue;
         auto *args = json::add_action(actions, i == 2 ? "set_heating_setpoint" : "set_cooling_setpoint");

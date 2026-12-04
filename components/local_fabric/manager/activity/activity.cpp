@@ -66,7 +66,7 @@ esp_err_t fabric_manager_activity_json(fabric_manager_handle_t manager, char **o
     if (!manager || !out)
         return ESP_ERR_INVALID_ARG;
     *out = nullptr;
-    unsigned count;
+    uint32_t count;
     device_activity_entry_t *snapshot = nullptr;
     {
         fabric::lock_guard lock(manager->state_mutex);
@@ -76,14 +76,14 @@ esp_err_t fabric_manager_activity_json(fabric_manager_handle_t manager, char **o
             snapshot = static_cast<device_activity_entry_t *>(fabric_malloc(count * sizeof(*snapshot)));
             if (!snapshot)
                 return ESP_ERR_NO_MEM;
-            for (unsigned i = 0; i < count; i++)
+            for (uint32_t i = 0; i < count; i++)
                 snapshot[i] = history.entries[ring_newest_index(&history.ring, DEVICE_ACTIVITY_CAPACITY, i)];
         }
     }
     fabric_json_output_t json;
     fabric_json_begin(&json, 16 + 160 * count);
     fabric_json_raw(&json, "[");
-    for (unsigned i = 0; json.data && i < count; ++i) {
+    for (uint32_t i = 0; json.data && i < count; ++i) {
         if (i)
             fabric_json_raw(&json, ",");
         write_row(&json, snapshot[i]);

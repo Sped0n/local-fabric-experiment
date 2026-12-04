@@ -32,7 +32,7 @@
 namespace data_model {
 
 struct changes {
-    unsigned views;
+    uint32_t views;
     uint32_t device_mask; // Device IDs modulo 32, or all bits for topology changes.
 };
 
@@ -50,7 +50,7 @@ bool retain_nodes(device_set &set, const core_node *nodes, size_t node_count);
 void free(device_set *set);
 } // namespace model
 
-unsigned record_changes(device_activity_t *history, uint32_t device, uint16_t endpoint, const cluster_adapter &adapter,
+uint32_t record_changes(device_activity_t *history, uint32_t device, uint16_t endpoint, const cluster_adapter &adapter,
                         const cluster_state &before, const cluster_state &after);
 namespace json {
 

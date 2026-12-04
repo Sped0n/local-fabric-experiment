@@ -14,16 +14,16 @@ const pathKey = (p) =>
           : p?.device
             ? [p.device, p.endpoint, p.cluster, p.property ?? p.name].join("/")
             : "";
-function paths(kind) {
+function paths(collection) {
   return devices.flatMap((d) =>
     Object.entries(deviceState[d.device_id]?.endpoints ?? {}).flatMap(
       ([ep, e]) =>
         Object.entries(e.clusters ?? {}).flatMap(([cluster, c]) =>
-          Object.entries(c[kind] ?? {}).map(([name, meta]) => ({
+          Object.entries(c[collection] ?? {}).map(([name, meta]) => ({
             device: d.device_id,
             endpoint: +ep,
             cluster,
-            [kind === "properties" ? "property" : "name"]: name,
+            [collection === "properties" ? "property" : "name"]: name,
             meta,
             label:
               capabilityName(cluster, name) +

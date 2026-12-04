@@ -20,7 +20,7 @@ CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader,
     current.reported = true;
     return CHIP_NO_ERROR;
 }
-property_value property(const cluster_state &s, unsigned)
+property_value property(const cluster_state &s, size_t)
 {
     return boolean_property(s, "state");
 }

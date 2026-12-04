@@ -3,6 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+#include <cinttypes>
 #include "private/json.h"
 #include "manager/manager.h"
 
@@ -67,7 +68,7 @@ void write_cluster(fabric_json_output_t *out, const cluster &cl)
 void id_key(fabric_json_output_t *out, uint32_t id)
 {
     char key[16];
-    snprintf(key, sizeof(key), "\"%lu\":", (unsigned long)id);
+    snprintf(key, sizeof(key), "\"%" PRIu32 "\":", id);
     fabric_json_raw(out, key);
 }
 void write_endpoints(fabric_json_output_t *out, const device_set &set, const device &d)
@@ -158,7 +159,7 @@ cJSON *scalar(const property_value &value)
     return nullptr;
 }
 
-cJSON *descriptor(const cluster_adapter &adapter, const cluster_state &state, unsigned index,
+cJSON *descriptor(const cluster_adapter &adapter, const cluster_state &state, size_t index,
                   const property_value &value, bool online)
 {
     json_owner p(cJSON_CreateObject());
@@ -171,7 +172,7 @@ cJSON *descriptor(const cluster_adapter &adapter, const cluster_state &state, un
 
 esp_err_t encode_cluster(const cluster_adapter &adapter, const cluster_state &state, cJSON *properties, cJSON *actions)
 {
-    for (unsigned i = 0; i < adapter.property_count; ++i) {
+    for (size_t i = 0; i < adapter.property_count; ++i) {
         const auto v = adapter.property(state, i);
         if (!v.name) continue; // Unsupported capability, not an unknown reading.
         if (!add_owned(properties, v.name, json_owner(descriptor(adapter, state, i, v, true))))
@@ -180,7 +181,7 @@ esp_err_t encode_cluster(const cluster_adapter &adapter, const cluster_state &st
     return adapter.describe_actions ? adapter.describe_actions(state, actions) : ESP_OK;
 }
 
-esp_err_t boolean_schema(const cluster_state &, unsigned, const property_value &, cJSON *out)
+esp_err_t boolean_schema(const cluster_state &, size_t, const property_value &, cJSON *out)
 {
     return add_owned(out, "type", json_owner(cJSON_CreateStringReference("boolean"))) ? ESP_OK : ESP_ERR_NO_MEM;
 }

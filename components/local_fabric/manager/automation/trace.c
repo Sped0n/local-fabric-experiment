@@ -52,7 +52,7 @@ esp_err_t automation_trace_json(const automation_trace_ring_t *h, uint32_t id, c
         fabric_json_number(&json, CONFIG_FABRIC_AUTOMATION_RUN_HISTORY_CAPACITY);
         fabric_json_raw(&json, ",\"finished\":[");
     }
-    for (unsigned i = 0; i < h->ring.count; ++i) {
+    for (uint32_t i = 0; i < h->ring.count; ++i) {
         const automation_trace_record_t *r =
             &h->finished[ring_newest_index(&h->ring, CONFIG_FABRIC_AUTOMATION_RUN_HISTORY_CAPACITY, i)];
         if (id) {

@@ -1,4 +1,5 @@
 #include "runner.h"
+#include <inttypes.h>
 #include "esp_timer.h"
 #include <stdlib.h>
 #include "freertos/FreeRTOS.h"
@@ -15,8 +16,8 @@ typedef struct action_run {
     automation_runner_t *runner;
     automation_step_t *step;
     automation_trace_start_t trace;
-    int64_t deadline, end_us;
-    unsigned slot, position;
+    int64_t deadline_us, end_us;
+    uint32_t slot, position;
     phase_t phase;
     esp_err_t result;
     bool cancelled;
@@ -73,19 +74,19 @@ static void process(automation_runner_t *r, action_run_t *run)
     if (run->phase == DELAYED || run->phase == REPLIED) {
         if (run->result == ESP_OK)
             advance(run);
-    } else if (p->kind == STEP_DELAY) {
-        run->deadline = esp_timer_get_time() + INT64_C(1000000) * p->delay_seconds;
+    } else if (p->type == STEP_DELAY) {
+        run->deadline_us = esp_timer_get_time() + INT64_C(1000000) * p->delay_seconds;
         run->phase = DELAYED;
         return;
     } else {
         run->phase = WAITING_REPLY;
         xSemaphoreGive(r->lock);
-        esp_err_t err = p->kind == STEP_HOOK
+        esp_err_t err = p->type == STEP_HOOK
             ? p->hook->try_enqueue(p->hook->context, p->args)
             : fabric_manager_invoke_action(r->manager, p->device.id, p->device.endpoint, p->cluster, p->device.action,
                                            p->args, completed, run);
         xSemaphoreTake(r->lock, portMAX_DELAY);
-        if (p->kind == STEP_DEVICE && err == ESP_OK)
+        if (p->type == STEP_DEVICE && err == ESP_OK)
             return; // Callback owns the transition to REPLIED, including an inline completion.
         run->result = err;
         if (err == ESP_OK)
@@ -103,11 +104,11 @@ static void action_worker(void *ctx)
     automation_runner_t *r = ctx;
     for (;;) {
         xSemaphoreTake(r->lock, portMAX_DELAY);
-        int64_t earliest = INT64_MAX;
+        int64_t earliest_us = INT64_MAX;
         action_run_t **link = &r->runs;
 #if CONFIG_FABRIC_AUTOMATION_TIMING
-        unsigned resumed = 0;
-        int64_t max_late = 0;
+        uint32_t resumed = 0;
+        int64_t max_late_us = 0;
 #endif
         while (*link) {
             action_run_t *run = *link;
@@ -117,17 +118,17 @@ static void action_worker(void *ctx)
                 continue;
             }
             while (!run->cancelled && run->phase != FINISHED && run->phase != WAITING_REPLY) {
-                int64_t now = esp_timer_get_time();
-                if (run->phase == DELAYED && now < run->deadline) {
-                    if (earliest > run->deadline)
-                        earliest = run->deadline;
+                int64_t now_us = esp_timer_get_time();
+                if (run->phase == DELAYED && now_us < run->deadline_us) {
+                    if (earliest_us > run->deadline_us)
+                        earliest_us = run->deadline_us;
                     break;
                 }
 #if CONFIG_FABRIC_AUTOMATION_TIMING
                 if (run->phase == DELAYED) {
                     ++resumed;
-                    if (now - run->deadline > max_late)
-                        max_late = now - run->deadline;
+                    if (now_us - run->deadline_us > max_late_us)
+                        max_late_us = now_us - run->deadline_us;
                 }
 #endif
                 process(r, run);
@@ -139,12 +140,13 @@ static void action_worker(void *ctx)
         xSemaphoreGive(r->lock);
 #if CONFIG_FABRIC_AUTOMATION_TIMING
         if (resumed)
-            ESP_LOGI("rule_timing", "resumed=%u max_late_us=%lld", resumed, (long long)max_late);
+            ESP_LOGI("rule_timing", "resumed=%" PRIu32 " max_late_us=%" PRId64, resumed, max_late_us);
 #endif
         if (stop)
             break;
-        int64_t left = earliest == INT64_MAX ? INT64_MAX : earliest - esp_timer_get_time();
-        TickType_t ticks = left == INT64_MAX ? portMAX_DELAY : left <= 0 ? 0 : pdMS_TO_TICKS((left + 999) / 1000) + 1;
+        int64_t remaining_us = earliest_us == INT64_MAX ? INT64_MAX : earliest_us - esp_timer_get_time();
+        TickType_t ticks = remaining_us == INT64_MAX ? portMAX_DELAY
+            : remaining_us <= 0 ? 0 : pdMS_TO_TICKS((remaining_us + 999) / 1000) + 1;
         ulTaskNotifyTake(pdTRUE, ticks);
     }
     xSemaphoreGive(r->stopped);
@@ -186,7 +188,7 @@ void automation_runner_delete(automation_runner_t *r)
         vSemaphoreDelete(r->lock);
     free(r);
 }
-esp_err_t automation_runner_start(automation_runner_t *r, unsigned slot, const automation_trace_start_t *trace,
+esp_err_t automation_runner_start(automation_runner_t *r, uint32_t slot, const automation_trace_start_t *trace,
                                   automation_step_t *steps)
 {
     action_run_t *run = fabric_calloc(1, sizeof(*run));
@@ -211,7 +213,7 @@ static void publish(action_run_t *run)
     free_run(run);
 }
 // Retire terminal work before the engine reuses the slot, including completions racing an edit.
-static bool check_slot(automation_runner_t *r, unsigned slot, automation_trace_start_t *cancel)
+static bool check_slot(automation_runner_t *r, uint32_t slot, automation_trace_start_t *cancel)
 {
     xSemaphoreTake(r->lock, portMAX_DELAY);
     for (action_run_t **link = &r->runs; *link; link = &(*link)->next) {
@@ -245,11 +247,11 @@ static bool check_slot(automation_runner_t *r, unsigned slot, automation_trace_s
     xSemaphoreGive(r->lock);
     return false;
 }
-bool automation_runner_busy(automation_runner_t *r, unsigned slot)
+bool automation_runner_busy(automation_runner_t *r, uint32_t slot)
 {
     return check_slot(r, slot, NULL);
 }
-bool automation_runner_cancel(automation_runner_t *r, unsigned slot, automation_trace_start_t *trace)
+bool automation_runner_cancel(automation_runner_t *r, uint32_t slot, automation_trace_start_t *trace)
 {
     return check_slot(r, slot, trace);
 }

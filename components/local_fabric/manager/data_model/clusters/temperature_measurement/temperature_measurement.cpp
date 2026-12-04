@@ -29,7 +29,7 @@ CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader,
     current.hundredths_celsius = value.IsNull() ? 0 : value.Value();
     return CHIP_NO_ERROR;
 }
-property_value property(const cluster_state &storage, unsigned)
+property_value property(const cluster_state &storage, size_t)
 {
     state m;
     memcpy(&m, storage.bytes, sizeof(m));
@@ -38,7 +38,7 @@ property_value property(const cluster_state &storage, unsigned)
             .type = m.known ? property_type::number : property_type::unknown,
             .number = std::round((m.hundredths_celsius / 100.0) * 10) / 10};
 }
-esp_err_t describe_property(const cluster_state &, unsigned, const property_value &, cJSON *out)
+esp_err_t describe_property(const cluster_state &, size_t, const property_value &, cJSON *out)
 {
     return json::numeric_schema(out, -273.2, 327.7, 0.1);
 }

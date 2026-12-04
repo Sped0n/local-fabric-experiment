@@ -53,14 +53,14 @@ cJSON *encode_tag(const chip::app::Clusters::RvcRunMode::Structs::ModeTagStruct:
                                                   "vacation", "min",   "max",   "night",     "day"};
     char id[sizeof("0xffff:0xffff")];
     if (tag.mfgCode.HasValue()) {
-        snprintf(id, sizeof(id), "0x%04x:0x%04x", static_cast<unsigned>(tag.mfgCode.Value()),
-                 static_cast<unsigned>(tag.value));
+        snprintf(id, sizeof(id), "0x%04x:0x%04x", static_cast<uint16_t>(tag.mfgCode.Value()),
+                 tag.value);
     } else {
         if (tag.value < sizeof(kCommonTags) / sizeof(kCommonTags[0]))
             return cJSON_CreateStringReference(kCommonTags[tag.value]);
         if (tag.value >= 0x4000 && tag.value < 0x4000 + N)
             return cJSON_CreateStringReference(cluster_tags[tag.value - 0x4000]);
-        snprintf(id, sizeof(id), "0x%04x", static_cast<unsigned>(tag.value));
+        snprintf(id, sizeof(id), "0x%04x", tag.value);
     }
     return cJSON_CreateString(id);
 }
@@ -131,13 +131,13 @@ CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader,
     return CHIP_NO_ERROR;
 }
 
-property_value property(const cluster_state &storage, unsigned)
+property_value property(const cluster_state &storage, size_t)
 {
     const auto &s = *reinterpret_cast<const state *>(storage.bytes);
     return {
         .name = "mode", .type = s.reported ? property_type::number : property_type::unknown, .number = double(s.mode)};
 }
-esp_err_t describe_property(const cluster_state &storage, unsigned, const property_value &current, cJSON *out)
+esp_err_t describe_property(const cluster_state &storage, size_t, const property_value &current, cJSON *out)
 {
     ESP_RETURN_ON_ERROR(json::enum_schema(out), "rvc_mode", "mode type");
     const cJSON *modes = storage.metadata.get();
@@ -145,7 +145,7 @@ esp_err_t describe_property(const cluster_state &storage, unsigned, const proper
         const auto *choice = find_mode(modes, current.number);
         const auto *label = choice ? cJSON_GetObjectItemCaseSensitive(choice, "label") : nullptr;
         char fallback[18];
-        snprintf(fallback, sizeof(fallback), "Mode %u", (unsigned)current.number);
+        snprintf(fallback, sizeof(fallback), "Mode %u", static_cast<uint8_t>(current.number));
         if (!cJSON_AddStringToObject(out, "label", label ? label->valuestring : fallback))
             return ESP_ERR_NO_MEM;
     }
@@ -188,7 +188,7 @@ esp_err_t invoke_action(fabric_core_handle_t core, uint64_t node_id, uint16_t en
     if (!find_mode(storage->metadata.get(), static_cast<uint8_t>(mode)))
         return ESP_ERR_INVALID_ARG;
     char command[24] = {};
-    const int length = snprintf(command, sizeof(command), "{\"0:U8\":%u}", static_cast<unsigned>(mode));
+    const int length = snprintf(command, sizeof(command), "{\"0:U8\":%u}", static_cast<uint8_t>(mode));
     if (length < 0 || static_cast<size_t>(length) >= sizeof(command)) {
         return ESP_ERR_INVALID_SIZE;
     }

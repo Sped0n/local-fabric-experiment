@@ -152,7 +152,7 @@ esp_err_t count_replacement(const data_model::device_set &current, const data_mo
         }
     }
     for (size_t index = 0; index < report.endpoint_count; ++index) {
-        const int selected = std::popcount(report.descriptor->endpoints[index].cluster_mask);
+        const size_t selected = std::popcount(report.descriptor->endpoints[index].cluster_mask);
         if (selected > CONFIG_FABRIC_MANAGER_MAX_CLUSTERS_PER_ENDPOINT)
             return ESP_ERR_INVALID_SIZE;
         if (endpoint_roots[index] != 0) {
@@ -342,7 +342,7 @@ data_model::changes data_model::model::apply(fabric_manager_handle_t manager, co
             continue;
         const auto &ep = manager->set.endpoints[cluster->endpoint_index];
         auto id = manager->set.devices[ep.device_index].id;
-        unsigned views = record_changes(&manager->activity, id, ep.endpoint_id, *adapter, before, after);
+        uint32_t views = record_changes(&manager->activity, id, ep.endpoint_id, *adapter, before, after);
         if (views) {
             changed.views |= views;
             changed.device_mask |= device_mask_bit(id);

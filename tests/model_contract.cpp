@@ -1,4 +1,5 @@
 // Run on esp-emu with the real IDF, CHIP TLV decoder, adapters and manager.
+#include <cinttypes>
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include "esp_memory_utils.h"
@@ -68,7 +69,7 @@ void test_rvc_mode_tags()
         const auto *reported = cJSON_GetObjectItem(choice, "tags");
         const char *expected[] = {id == 0x54 ? "cleaning" : "vacuum", "quiet", "0x1234", "0xfff1:0x4001"};
         assert(cJSON_GetArraySize(reported) == 4);
-        for (int i = 0; i < 4; ++i) assert(!strcmp(cJSON_GetStringValue(cJSON_GetArrayItem(reported, i)), expected[i]));
+        for (int32_t i = 0; i < 4; ++i) assert(!strcmp(cJSON_GetStringValue(cJSON_GetArrayItem(reported, i)), expected[i]));
         reported = cJSON_GetObjectItem(cJSON_GetArrayItem(choices, 1), "tags");
         assert(cJSON_IsArray(reported) && !cJSON_GetArraySize(reported));
         cJSON_Delete(actions);
@@ -201,7 +202,7 @@ void test_directory_reconciliation(fabric_manager *manager)
 }
 
 #if CONFIG_FABRIC_AUTOMATION
-static std::atomic<int> fail_after{-1};
+static std::atomic<int32_t> fail_after{-1};
 static SemaphoreHandle_t allocation_failed;
 static void *test_json_alloc(size_t bytes)
 {
@@ -214,7 +215,7 @@ static void *test_json_alloc(size_t bytes)
 // Hold an accepted command at the adapter boundary. No hardware timing assumptions: the test decides
 // when submission returns and when the old reply arrives, including an inline callback.
 fabric_rule_version_t versions[2]{};
-esp_err_t write_rule(fabric_automation_t service, unsigned fixture, const char *body, char *msg, size_t size)
+esp_err_t write_rule(fabric_automation_t service, uint32_t fixture, const char *body, char *msg, size_t size)
 {
     auto &version = versions[fixture - 1];
     fabric_rule_version_t saved{};
@@ -223,7 +224,7 @@ esp_err_t write_rule(fabric_automation_t service, unsigned fixture, const char *
         version = body ? saved : fabric_rule_version_t{};
     return err;
 }
-void test_inflight_edit(fabric_manager *manager, fabric_automation_t automation, unsigned device,
+void test_inflight_edit(fabric_manager *manager, fabric_automation_t automation, uint32_t device,
                         SemaphoreHandle_t fired)
 {
     static SemaphoreHandle_t entered, release;
@@ -248,16 +249,16 @@ void test_inflight_edit(fabric_manager *manager, fabric_automation_t automation,
         fabric::lock_guard lock(manager->state_mutex);
         target->adapter = &adapter;
     }
-    const auto save = [&](unsigned slot, const char *title, const char *source) {
+    const auto save = [&](uint32_t slot, const char *title, const char *source) {
         char definition[512], diagnostic[120];
         snprintf(
             definition, sizeof(definition),
-            R"({"enabled":true,"title":"%s","when":{"device":%u,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"%s"})",
-            title, device, source);
+            R"({"enabled":true,"title":"%s","when":{"device":%ju,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"%s"})",
+            title, static_cast<uintmax_t>(device), source);
         ESP_ERROR_CHECK(write_rule(automation, slot, definition, diagnostic, sizeof(diagnostic)));
     };
     const auto observed = [&](const char *needle) {
-        for (int i = 0; i < 100; ++i) {
+        for (int32_t i = 0; i < 100; ++i) {
             char *runs = nullptr;
             ESP_ERROR_CHECK(fabric_automation_runs(automation, 0, &runs));
             bool found = strstr(runs, needle);
@@ -270,7 +271,7 @@ void test_inflight_edit(fabric_manager *manager, fabric_automation_t automation,
     };
     char source[192];
     snprintf(source, sizeof(source),
-             "matter.invoke_action(%u,1,'temperature_measurement','hold',{}); automation.call('record',{})",
+             "matter.invoke_action(%" PRIu32 ",1,'temperature_measurement','hold',{}); automation.call('record',{})",
              device);
     save(1, "held submission", source);
     save(2, "evaluation barrier", "automation.skip('sample',event.current)");
@@ -370,14 +371,14 @@ extern "C" void app_main()
         demo_init_json_memory();
         assert(data_model::report_end(nullptr, node, ESP_OK, &manager) != ESP_OK && value() == 1013);
     }
-    constexpr unsigned cap = CONFIG_FABRIC_MANAGER_MAX_CLUSTERS_PER_ENDPOINT;
+    constexpr uint32_t cap = CONFIG_FABRIC_MANAGER_MAX_CLUSTERS_PER_ENDPOINT;
     if (cap < data_model::cluster_count()) {
         uint32_t ids[cap + 1];
-        for (unsigned i = 0; i <= cap; ++i) ids[i] = data_model::cluster_at(i)->cluster_id;
+        for (uint32_t i = 0; i <= cap; ++i) ids[i] = data_model::cluster_at(i)->cluster_id;
         data_model::report_begin(nullptr, node, true, &manager);
         report_list(manager, 0x1d, 1, ids); // No cluster readings are needed to exceed the limit.
         assert(data_model::report_end(nullptr, node, ESP_OK, &manager) == ESP_ERR_INVALID_SIZE && value() == 1013);
-        ESP_LOGI("contract", "PASS: ServerList cap %u without cluster readings", cap);
+        ESP_LOGI("contract", "PASS: ServerList cap %" PRIu32 " without cluster readings", cap);
     }
     // Mode and limits alone neither advertise nor authorize the cooling setpoint.
     data_model::report_begin(nullptr, node, false, &manager);
@@ -412,11 +413,11 @@ extern "C" void app_main()
         assert(fabric_manager_property(&manager, &missing, &exact) == ESP_ERR_NOT_FOUND && !exact);
     }
     struct observed_t {
-        unsigned views, calls;
+        uint32_t views, calls;
         uint32_t devices;
     } observed = {};
     auto &changes = observed.devices;
-    auto signal = [](void *ctx, unsigned views, uint32_t mask) {
+    auto signal = [](void *ctx, uint32_t views, uint32_t mask) {
         auto *o = static_cast<observed_t *>(ctx);
         ++o->calls;
         o->views |= views;
@@ -510,13 +511,13 @@ extern "C" void app_main()
     assert(manager.activity.ring.count == 4 && observed.views == FABRIC_DEVICE_STATE);
     const timeval no_clock = {};
     assert(settimeofday(&no_clock, nullptr) == 0);
-    for (int i = 0; i < DEVICE_ACTIVITY_CAPACITY + 2; ++i) sample(0x45, 0, i % 2 == 0);
+    for (int32_t i = 0; i < DEVICE_ACTIVITY_CAPACITY + 2; ++i) sample(0x45, 0, i % 2 == 0);
     char *activity_json = nullptr;
     ESP_ERROR_CHECK(fabric_manager_activity_json(&manager, &activity_json));
     cJSON *rows = cJSON_Parse(activity_json);
     free(activity_json);
     assert(cJSON_GetArraySize(rows) == DEVICE_ACTIVITY_CAPACITY);
-    int direction = 0;
+    int32_t direction = 0;
     const cJSON *row;
     cJSON_ArrayForEach(row, rows)
     {
@@ -537,7 +538,7 @@ extern "C" void app_main()
     for (uint32_t cluster : {0x402u, 0x201u}) {
         size_t peak = 0;
         int64_t elapsed = 0;
-        for (int i = 0; i < 32; i++) {
+        for (int32_t i = 0; i < 32; i++) {
             ESP_ERROR_CHECK(heap_caps_monitor_local_minimum_free_size_start());
             const size_t start_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
             const int64_t start_us = esp_timer_get_time();
@@ -550,8 +551,8 @@ extern "C" void app_main()
                 peak = start_free - low;
             ESP_ERROR_CHECK(heap_caps_monitor_local_minimum_free_size_stop());
         }
-        ESP_LOGI("contract", "cluster 0x%04lx whole report: avg %lld us, peak temporary PSRAM %u bytes",
-                 (unsigned long)cluster, (long long)(elapsed / 32), (unsigned)peak);
+        ESP_LOGI("contract", "cluster 0x%04" PRIx32 " whole report: avg %" PRId64 " us, peak temporary PSRAM %zu bytes",
+                 cluster, (elapsed / 32), peak);
     }
     sample(0x45, 0, false); // Known false baseline for automation.
     ESP_LOGI("contract", "PASS: device activity, baseline, filtering and bounded retention");
@@ -583,8 +584,8 @@ extern "C" void app_main()
     char body[768], why[120];
     snprintf(
         body, sizeof(body),
-        R"rule({"enabled":true,"when":{"device":%lu,"endpoint":1,"cluster":"boolean_state","property":"state"},"source":"if event.current and not event.previous and matter.get_property(%lu,1,'pressure_measurement','pressure_hpa') < 1000 then automation.invoke_local('record',{}) end"})rule",
-        (unsigned long)id, (unsigned long)id);
+        R"rule({"enabled":true,"when":{"device":%ju,"endpoint":1,"cluster":"boolean_state","property":"state"},"source":"if event.current and not event.previous and matter.get_property(%ju,1,'pressure_measurement','pressure_hpa') < 1000 then automation.invoke_local('record',{}) end"})rule",
+        static_cast<uintmax_t>(id), static_cast<uintmax_t>(id));
     ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
 #ifdef FABRIC_MCP_HEAP_PROFILE
     mcp_heap_profile(&manager, automation, id, [](fabric_manager_handle_t m, int16_t v) { update(m, v); });
@@ -618,8 +619,8 @@ extern "C" void app_main()
     char typed[880];
     snprintf(
         typed, sizeof(typed),
-        R"({"enabled":true,"when":{"device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"editor":{"note":"opaque draft"},"source":"if event.previous>1000 or event.current<=1000 then return end; automation.call('record',{}); if event.current>=1050 then automation.skip('pressure_hpa < 1050',event.current) end"})",
-        (unsigned long)id);
+        R"({"enabled":true,"when":{"device":%ju,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"editor":{"note":"opaque draft"},"source":"if event.previous>1000 or event.current<=1000 then return end; automation.call('record',{}); if event.current>=1050 then automation.skip('pressure_hpa < 1050',event.current) end"})",
+        static_cast<uintmax_t>(id));
     ESP_ERROR_CHECK(write_rule(automation, 1, typed, why, sizeof(why)));
     assert(fabric_automation_write(automation, stale, nullptr, &rejected, why, sizeof(why)) != ESP_OK);
     assert(versions[0].id != stale.id);
@@ -633,7 +634,7 @@ extern "C" void app_main()
     };
     // Lose the report above 1000 first while sampling, then while copying the sample into the rule.
     // The next successful above-threshold report must still compare against the last good reading below.
-    for (int n : {0, 1}) {
+    for (int32_t n : {0, 1}) {
         fail_after = n;
         update(&manager, 1003);
         assert(xSemaphoreTake(allocation_failed, pdMS_TO_TICKS(500)) == pdTRUE);
@@ -665,8 +666,8 @@ extern "C" void app_main()
     check(1040, true); // Bad edit did not replace the rule.
     snprintf(
         body, sizeof(body),
-        R"rule({"enabled":true,"when":{"device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"for i=1,9 do automation.call('record',{}) end"})rule",
-        (unsigned long)id);
+        R"rule({"enabled":true,"when":{"device":%ju,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"for i=1,9 do automation.call('record',{}) end"})rule",
+        static_cast<uintmax_t>(id));
     ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     vTaskDelay(pdMS_TO_TICKS(200));
     check(1060, false); // Failing after requesting an action must not submit even the first action.
@@ -676,8 +677,8 @@ extern "C" void app_main()
     cJSON_free(state);
     snprintf(
         body, sizeof(body),
-        R"rule({"enabled":true,"when":{"device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"automation.call('record',{}); automation.delay(1); automation.call('record',{})"})rule",
-        (unsigned long)id);
+        R"rule({"enabled":true,"when":{"device":%ju,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"automation.call('record',{}); automation.delay(1); automation.call('record',{})"})rule",
+        static_cast<uintmax_t>(id));
     ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     vTaskDelay(pdMS_TO_TICKS(80));
     check(1061, true);
@@ -689,15 +690,15 @@ extern "C" void app_main()
     // A failing first step cancels the next. A sleeping rule in slot 2 cannot stall slot 1.
     snprintf(
         body, sizeof(body),
-        R"rule({"enabled":true,"when":{"device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"automation.delay(60); automation.call('record',{})"})rule",
-        (unsigned long)id);
+        R"rule({"enabled":true,"when":{"device":%ju,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"automation.delay(60); automation.call('record',{})"})rule",
+        static_cast<uintmax_t>(id));
     ESP_ERROR_CHECK(write_rule(automation, 2, body, why, sizeof(why)));
     vTaskDelay(pdMS_TO_TICKS(50));
     check(1064, false);
     snprintf(
         body, sizeof(body),
-        R"rule({"enabled":true,"when":{"device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"automation.call('try_record',{fail=event.current==1065});automation.call('record',{})"})rule",
-        (unsigned long)id);
+        R"rule({"enabled":true,"when":{"device":%ju,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"automation.call('try_record',{fail=event.current==1065});automation.call('record',{})"})rule",
+        static_cast<uintmax_t>(id));
     ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     vTaskDelay(pdMS_TO_TICKS(50));
     check(1065, false);
@@ -711,8 +712,8 @@ extern "C" void app_main()
     // Unconfigured weather and an unsynchronized clock must not suppress an independent property trigger.
     snprintf(
         body, sizeof(body),
-        R"rule({"enabled":true,"independent":true,"when":[{"name":"p","device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},{"name":"t","weather":"temperature_c"},{"name":"clock","clock":"minute"}],"source":"if event.previous.p and event.current.p > event.previous.p and event.current.t==nil and event.current.clock==nil then automation.call('record',{}) end"})rule",
-        (unsigned long)id);
+        R"rule({"enabled":true,"independent":true,"when":[{"name":"p","device":%ju,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},{"name":"t","weather":"temperature_c"},{"name":"clock","clock":"minute"}],"source":"if event.previous.p and event.current.p > event.previous.p and event.current.t==nil and event.current.clock==nil then automation.call('record',{}) end"})rule",
+        static_cast<uintmax_t>(id));
     ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     assert(xSemaphoreTake(fired, pdMS_TO_TICKS(150)) == pdFALSE);
     check(1068, true);
@@ -723,8 +724,8 @@ extern "C" void app_main()
     assert(settimeofday(&friday, nullptr) == 0);
     snprintf(
         body, sizeof(body),
-        R"rule({"enabled":true,"when":{"device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"local t=automation.local_time(); if t==nil then return 'unsynced' end; if t.weekday==5 and t.hour==19 and t.minute==45 then automation.call('record',{}) end"})rule",
-        (unsigned long)id);
+        R"rule({"enabled":true,"when":{"device":%ju,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"local t=automation.local_time(); if t==nil then return 'unsynced' end; if t.weekday==5 and t.hour==19 and t.minute==45 then automation.call('record',{}) end"})rule",
+        static_cast<uintmax_t>(id));
     ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     vTaskDelay(pdMS_TO_TICKS(200));
     check(1070, false);
@@ -748,8 +749,8 @@ extern "C" void app_main()
     near_boundary(friday.tv_sec + 899);
     snprintf(
         body, sizeof(body),
-        R"rule({"enabled":true,"when":[{"name":"pressure","device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},{"name":"clock","clock":"minute"}],"source":"local function ready(s) return s.pressure>1000 and s.clock.weekday==5 and s.clock.hour>=20 and s.clock.hour<22 end; if ready(event.current) and not ready(event.previous) then automation.call('record',{}) end"})rule",
-        (unsigned long)id);
+        R"rule({"enabled":true,"when":[{"name":"pressure","device":%ju,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},{"name":"clock","clock":"minute"}],"source":"local function ready(s) return s.pressure>1000 and s.clock.weekday==5 and s.clock.hour>=20 and s.clock.hour<22 end; if ready(event.current) and not ready(event.previous) then automation.call('record',{}) end"})rule",
+        static_cast<uintmax_t>(id));
     ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     assert(xSemaphoreTake(fired, pdMS_TO_TICKS(150)) == pdFALSE);
     assert(xSemaphoreTake(fired, pdMS_TO_TICKS(2000)) == pdTRUE); // no property report
@@ -763,8 +764,8 @@ extern "C" void app_main()
     near_boundary(friday.tv_sec + 1019); // 20:01:59
     snprintf(
         body, sizeof(body),
-        R"rule({"enabled":true,"when":[{"name":"p","device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},{"name":"clock","clock":"minute"}],"source":"local now=event.current.clock; if now.weekday==5 and now.hour*60+now.minute==1202 and event.previous.clock.minute~=now.minute and event.current.p>1000 then automation.call('record',{}) end"})rule",
-        (unsigned long)id);
+        R"rule({"enabled":true,"when":[{"name":"p","device":%ju,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},{"name":"clock","clock":"minute"}],"source":"local now=event.current.clock; if now.weekday==5 and now.hour*60+now.minute==1202 and event.previous.clock.minute~=now.minute and event.current.p>1000 then automation.call('record',{}) end"})rule",
+        static_cast<uintmax_t>(id));
     ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     assert(xSemaphoreTake(fired, pdMS_TO_TICKS(180)) == pdFALSE);
     assert(xSemaphoreTake(fired, pdMS_TO_TICKS(1800)) == pdTRUE);
@@ -773,16 +774,16 @@ extern "C" void app_main()
     // The same time window used under If is read only on a property trigger.
     snprintf(
         body, sizeof(body),
-        R"rule({"enabled":true,"when":{"device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"local v=automation.local_time(); if v.weekday~=5 or v.hour~=20 or v.minute~=2 then return automation.skip('outside Friday window') end; automation.call('record',{})"})rule",
-        (unsigned long)id);
+        R"rule({"enabled":true,"when":{"device":%ju,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"local v=automation.local_time(); if v.weekday~=5 or v.hour~=20 or v.minute~=2 then return automation.skip('outside Friday window') end; automation.call('record',{})"})rule",
+        static_cast<uintmax_t>(id));
     ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     vTaskDelay(pdMS_TO_TICKS(80));
     check(1013, true);
     // Two properties in one committed report must not expose an intermediate combination.
     snprintf(
         body, sizeof(body),
-        R"rule({"enabled":true,"when":[{"name":"pressure","device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},{"name":"open","device":%lu,"endpoint":1,"cluster":"boolean_state","property":"state"}],"source":"local p,c=event.previous,event.current; if p.open and p.pressure==1013 and not c.open and c.pressure==901 then automation.call('record',{}) end"})rule",
-        (unsigned long)id, (unsigned long)id);
+        R"rule({"enabled":true,"when":[{"name":"pressure","device":%ju,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},{"name":"open","device":%ju,"endpoint":1,"cluster":"boolean_state","property":"state"}],"source":"local p,c=event.previous,event.current; if p.open and p.pressure==1013 and not c.open and c.pressure==901 then automation.call('record',{}) end"})rule",
+        static_cast<uintmax_t>(id), static_cast<uintmax_t>(id));
     ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     vTaskDelay(pdMS_TO_TICKS(100));
     data_model::report_begin(nullptr, node, false, &manager);
@@ -794,8 +795,8 @@ extern "C" void app_main()
     // Keep one run sleeping while the other slot completes more than the entire history.
     snprintf(
         body, sizeof(body),
-        R"rule({"enabled":true,"when":{"device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"automation.delay(60)"})rule",
-        (unsigned long)id);
+        R"rule({"enabled":true,"when":{"device":%ju,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"automation.delay(60)"})rule",
+        static_cast<uintmax_t>(id));
     ESP_ERROR_CHECK(write_rule(automation, 2, body, why, sizeof(why)));
     vTaskDelay(pdMS_TO_TICKS(60));
     static SemaphoreHandle_t notifications;
@@ -817,12 +818,12 @@ extern "C" void app_main()
     cJSON_Delete(index);
     snprintf(
         body, sizeof(body),
-        R"rule({"enabled":true,"when":{"device":%lu,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"automation.call('record',{})"})rule",
-        (unsigned long)id);
+        R"rule({"enabled":true,"when":{"device":%ju,"endpoint":1,"cluster":"pressure_measurement","property":"pressure_hpa"},"source":"automation.call('record',{})"})rule",
+        static_cast<uintmax_t>(id));
     ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     vTaskDelay(pdMS_TO_TICKS(60));
-    constexpr int capacity = CONFIG_FABRIC_AUTOMATION_RUN_HISTORY_CAPACITY;
-    for (int i = 0; i < capacity + 2; i++) {
+    constexpr int32_t capacity = CONFIG_FABRIC_AUTOMATION_RUN_HISTORY_CAPACITY;
+    for (int32_t i = 0; i < capacity + 2; i++) {
         check(930 + i, true);
         // The hook signals acceptance before the evaluation worker publishes its finished trace.
         assert(xSemaphoreTake(notifications, pdMS_TO_TICKS(500)) == pdTRUE);

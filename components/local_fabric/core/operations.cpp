@@ -189,8 +189,8 @@ private:
         VerifyOrReturnError((text_length & 1U) == 0, CHIP_ERROR_INVALID_ARGUMENT);
         uint8_t bytes[FABRIC_CORE_TEXT_MAX / 2] = {};
         for (size_t index = 0; index < text_length / 2; ++index) {
-            const int high = hex_digit(value.text[index * 2]);
-            const int low = hex_digit(value.text[index * 2 + 1]);
+            const int8_t high = hex_digit(value.text[index * 2]);
+            const int8_t low = hex_digit(value.text[index * 2 + 1]);
             VerifyOrReturnError(high >= 0 && low >= 0, CHIP_ERROR_INVALID_ARGUMENT);
             bytes[index] = static_cast<uint8_t>((high << 4) | low);
         }
@@ -221,7 +221,7 @@ private:
         }
     }
 
-    static int hex_digit(char digit)
+    static int8_t hex_digit(char digit)
     {
         if (digit >= '0' && digit <= '9') {
             return digit - '0';

@@ -188,7 +188,7 @@ struct property_copy {
 };
 esp_err_t encode_property(const property_copy &copy, const char *key, cJSON **out)
 {
-    for (unsigned i = 0; i < copy.adapter->property_count; ++i) {
+    for (size_t i = 0; i < copy.adapter->property_count; ++i) {
         const auto v = copy.adapter->property(copy.state, i);
         if (v.name && !strcmp(v.name, key)) {
             *out = data_model::json::descriptor(*copy.adapter, copy.state, i, v, copy.online);
@@ -230,7 +230,7 @@ esp_err_t manager_read_values(fabric_manager_handle_t m, const fabric_property_p
         const auto &copy = copies[i];
         if (!copy.online || !copy.adapter)
             continue;
-        for (unsigned j = 0; j < copy.adapter->property_count; ++j) {
+        for (size_t j = 0; j < copy.adapter->property_count; ++j) {
             const auto v = copy.adapter->property(copy.state, j);
             if (!v.name || strcmp(v.name, paths[i]->property) || v.type == data_model::property_type::unknown)
                 continue;

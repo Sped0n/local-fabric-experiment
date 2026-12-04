@@ -43,14 +43,14 @@ char *http_status_json(void)
     const uint32_t internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
     const uint32_t external = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
     if (asprintf(&body,
-                 "{\"uptime_s\":%lld,\"free_internal_bytes\":%zu,\"total_internal_bytes\":%zu,"
+                 "{\"uptime_s\":%" PRId64 ",\"free_internal_bytes\":%zu,\"total_internal_bytes\":%zu,"
                  "\"min_free_internal_bytes\":%zu,\"free_psram_bytes\":%zu,\"total_psram_bytes\":%zu,"
                  "\"target\":\"%s\",\"cores\":%u,\"revision\":%u,\"sdk\":\"%d.%d.%d\","
                  "\"build_id\":\"%s\",\"membership\":\"%s\",\"control\":\"%s\"}",
-                 (long long)(esp_timer_get_time() / 1000000), heap_caps_get_free_size(internal),
+                 (esp_timer_get_time() / 1000000), heap_caps_get_free_size(internal),
                  heap_caps_get_total_size(internal), heap_caps_get_minimum_free_size(internal),
                  heap_caps_get_free_size(external), heap_caps_get_total_size(external), CONFIG_IDF_TARGET,
-                 (unsigned)chip.cores, (unsigned)chip.revision, ESP_IDF_VERSION_MAJOR, ESP_IDF_VERSION_MINOR,
+                 chip.cores, chip.revision, ESP_IDF_VERSION_MAJOR, ESP_IDF_VERSION_MINOR,
                  ESP_IDF_VERSION_PATCH, build_id, state(m), state(c)) < 0)
         return NULL;
     return body;

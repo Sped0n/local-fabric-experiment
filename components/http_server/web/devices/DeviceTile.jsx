@@ -14,7 +14,7 @@ export function DeviceTile(p) {
   return (
     <article class="device-card">
       <a class="device-link" href={"#devices/" + d.device_id}>
-        <span class="tile-icon" data-kind={d.type}>
+        <span class="tile-icon" data-type={d.type}>
           <Glyph name={d.type} />
         </span>
         <span class="tile-name">

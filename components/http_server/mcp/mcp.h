@@ -8,7 +8,7 @@ enum { MCP_STATUS, MCP_METADATA, MCP_STATE, MCP_ACTIVITY, MCP_WEATHER, MCP_RULES
 extern const char *const mcp_resource_uris[MCP_RESOURCE_COUNT];
 bool mcp_property_path(const char *uri, fabric_property_path_t *path);
 esp_err_t mcp_get_property(const fabric_property_path_t *path, cJSON **prop);
-int mcp_resource_index(const char *uri);
+int32_t mcp_resource_index(const char *uri);
 esp_err_t mcp_catalog_request(httpd_req_t *req, const char *id, const char *method, const cJSON *params);
 void mcp_catalog_init(fabric_manager_handle_t manager, fabric_automation_t automation);
 esp_err_t mcp_subscriptions_start(fabric_manager_handle_t manager, fabric_automation_t automation);
@@ -17,5 +17,5 @@ esp_err_t mcp_result(httpd_req_t *req, const char *id, const char *result);
 char *mcp_text_reply(const char *id, const char *const prefix[], size_t count, const char *text);
 // Consumes the reply buffer; NULL sends a capacity error.
 esp_err_t mcp_send_reply(httpd_req_t *req, char *body);
-esp_err_t mcp_error(httpd_req_t *req, const char *id, int code, const char *message);
+esp_err_t mcp_error(httpd_req_t *req, const char *id, int32_t code, const char *message);
 esp_err_t mcp_unavailable(httpd_req_t *req);

@@ -1,4 +1,5 @@
 #include "mcp.h"
+#include <inttypes.h>
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
@@ -15,9 +16,9 @@ const char *const mcp_resource_uris[MCP_RESOURCE_COUNT] = {[MCP_STATUS] = "fabri
                                                            [MCP_RULES] = "fabric://automation/rules",
                                                            [MCP_HOOKS] = "fabric://automation/hooks",
                                                            [MCP_RUNS] = "fabric://automation/runs"};
-int mcp_resource_index(const char *uri)
+int32_t mcp_resource_index(const char *uri)
 {
-    for (int i = 0; uri && i < (automation ? MCP_RESOURCE_COUNT : MCP_WEATHER); i++)
+    for (int32_t i = 0; uri && i < (automation ? MCP_RESOURCE_COUNT : MCP_WEATHER); i++)
         if (!strcmp(uri, mcp_resource_uris[i]))
             return i;
     return -1;
@@ -29,7 +30,7 @@ static bool uri_id(const char **cursor, uint32_t max, uint32_t *out)
     if (*p < '0' || *p > '9' || (*p == '0' && p[1] != '/'))
         return false;
     while (*p >= '0' && *p <= '9') {
-        unsigned digit = *p++ - '0';
+        uint32_t digit = *p++ - '0';
         if (n > (max - digit) / 10)
             return false;
         n = n * 10 + digit;
@@ -158,7 +159,7 @@ static esp_err_t list_items(httpd_req_t *r, const char *id, bool list_tools)
             if (automation || !tools[i].rule)
                 ok = describe(list, &tools[i]);
     } else
-        for (int i = 0; ok && i < (automation ? MCP_RESOURCE_COUNT : MCP_WEATHER); i++) {
+        for (int32_t i = 0; ok && i < (automation ? MCP_RESOURCE_COUNT : MCP_WEATHER); i++) {
             cJSON *obj = cJSON_CreateObject();
             ok = cJSON_AddItemToArray(list, obj) && cJSON_AddStringToObject(obj, "uri", mcp_resource_uris[i]) &&
                 cJSON_AddStringToObject(obj, "name", mcp_resource_uris[i] + 9) &&
@@ -172,7 +173,7 @@ static esp_err_t list_items(httpd_req_t *r, const char *id, bool list_tools)
 }
 static esp_err_t read_resource(httpd_req_t *r, const char *id, const char *uri)
 {
-    int index = mcp_resource_index(uri);
+    int32_t index = mcp_resource_index(uri);
     char *json = NULL;
 #if CONFIG_FABRIC_AUTOMATION
     const char run_prefix[] = "fabric://automation/runs/";
@@ -229,7 +230,7 @@ static bool valid_args(const tool_t *tool, const cJSON *args)
 {
     if (args && !cJSON_IsObject(args))
         return false;
-    int count = 0;
+    size_t count = 0;
     for (const arg_t *a = tool->args; a->name; a++) {
         count++;
         const cJSON *v = cJSON_GetObjectItemCaseSensitive(args, a->name);
@@ -300,8 +301,8 @@ static esp_err_t call_tool(httpd_req_t *r, const char *id, const char *name, con
                 : fabric_automation_write(automation, expected, body, &committed, diagnostic, sizeof(diagnostic));
         cJSON_free(body);
         if (err == ESP_OK && def)
-            snprintf(diagnostic, sizeof(diagnostic), "{\"rule_id\":%lu,\"revision\":%lu}", (unsigned long)committed.id,
-                     (unsigned long)committed.revision);
+            snprintf(diagnostic, sizeof(diagnostic), "{\"rule_id\":%" PRIu32 ",\"revision\":%" PRIu32 "}", committed.id,
+                     committed.revision);
         else if (err == ESP_OK)
             diagnostic[0] = 0;
     }

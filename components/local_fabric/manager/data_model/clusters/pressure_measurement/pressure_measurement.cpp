@@ -11,9 +11,9 @@ struct measurement {
     bool known;
     int16_t hectopascals; // Matter MeasuredValue is in tenths of a kPa (= hPa).
 };
-CHIP_ERROR decode(uint32_t id, chip::TLV::TLVReader &reader, cluster_state *state)
+CHIP_ERROR decode_attribute(uint32_t attribute_id, chip::TLV::TLVReader &reader, cluster_state *storage)
 {
-    if (id != 0)
+    if (attribute_id != 0)
         return CHIP_ERROR_NOT_FOUND;
     chip::app::DataModel::Nullable<int16_t> value;
     ReturnErrorOnFailure(chip::app::DataModel::Decode(reader, value));
@@ -22,10 +22,10 @@ CHIP_ERROR decode(uint32_t id, chip::TLV::TLVReader &reader, cluster_state *stat
         m.known = true;
         m.hectopascals = value.Value();
     }
-    memcpy(state->bytes, &m, sizeof(m));
+    memcpy(storage->bytes, &m, sizeof(m));
     return CHIP_NO_ERROR;
 }
-property_value property(const cluster_state &storage, unsigned)
+property_value property(const cluster_state &storage, size_t)
 {
     measurement m;
     memcpy(&m, storage.bytes, sizeof(m));
@@ -34,10 +34,14 @@ property_value property(const cluster_state &storage, unsigned)
             .type = m.known ? property_type::number : property_type::unknown,
             .number = double(m.hectopascals)};
 }
-esp_err_t describe_property(const cluster_state &, unsigned, const property_value &, cJSON *out)
+esp_err_t describe_property(const cluster_state &, size_t, const property_value &, cJSON *out)
 {
     return json::numeric_schema(out, -32767, 32767);
 }
 } // namespace
-const cluster_adapter adapter = {"pressure_measurement", 0x0403, decode, describe_property, nullptr, nullptr, property};
+const cluster_adapter adapter = {.key = "pressure_measurement",
+                                .cluster_id = 0x0403,
+                                .decode_attribute = decode_attribute,
+                                .describe_property = describe_property,
+                                .property = property};
 } // namespace data_model::clusters::pressure_measurement
