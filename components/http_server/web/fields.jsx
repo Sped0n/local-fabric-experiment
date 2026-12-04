@@ -2,6 +2,7 @@ import { capabilityName } from "./devices/capabilities.js";
 import { For, Show } from "solid-js";
 
 const entries = (o) => Object.entries(o || {});
+const isNumeric = (type) => ["integer", "float", "number"].includes(type);
 function parameters(form, schema) {
   let args = {};
   for (const [k, a] of entries(schema)) {
@@ -9,7 +10,7 @@ function parameters(form, schema) {
     args[k] =
       a.type === "boolean"
         ? raw === "true"
-        : ["integer", "number"].includes(a.type)
+        : isNumeric(a.type)
           ? Number(raw)
           : raw;
   }
@@ -28,9 +29,7 @@ function Fields(p) {
               fallback={
                 <input
                   name={k}
-                  type={
-                    ["integer", "number"].includes(a().type) ? "number" : "text"
-                  }
+                  type={isNumeric(a().type) ? "number" : "text"}
                   step={a().step ?? (a().type === "integer" ? 1 : "any")}
                   min={a().min}
                   max={a().max}

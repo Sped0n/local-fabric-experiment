@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { savedRule } from "../components/http_server/web/rules/compile.js";
+import { restoreSteps, savedRule } from "../components/http_server/web/rules/compile.js";
 
 const door = {
     device: 7,
@@ -19,7 +19,10 @@ const door = {
   note = 'quoted "note"\nwith \\ and control ' + String.fromCharCode(0),
   actions = [
     { ...lamp, meta: { arguments: { on: { type: "boolean" } } } },
-    { native: "demo.note", meta: { arguments: { text: { type: "string" } } } },
+    {
+      hook: "demo.note",
+      meta: { arguments: { text: { type: "string" }, value: { type: "float" } } },
+    },
   ],
   draft = {
     mode: "visual",
@@ -30,7 +33,7 @@ const door = {
     action: [
       { ...lamp, arguments: { on: true } },
       { delay_s: 1 },
-      { native: "demo.note", arguments: { text: note } },
+      { hook: "demo.note", arguments: { text: note, value: 2.5 } },
     ],
     otherwise: [{ ...lamp, arguments: { on: false } }],
   },
@@ -42,6 +45,10 @@ assert.deepEqual(saved.when, [
 ]);
 assert.equal(saved.independent, true);
 assert.deepEqual(save(saved.editor), saved);
+assert.deepEqual(
+  save({ action: restoreSteps([draft.action[0], draft.action[1], { native: "demo.note", arguments: draft.action[2].arguments }]) }),
+  saved,
+);
 assert.deepEqual(save({ conditionMode: "all" }), saved);
 const any = save({ conditionMode: "any" });
 assert.equal(any.editor.conditionMode, "any");
@@ -70,7 +77,7 @@ automation.weather=function(key) assert(key=='us_aqi');return aqi end
 local function run(fn,prev,cur)
  local log={};event={previous=prev,current=cur}
  matter.invoke_action=function(d,e,c,n,a) assert(d==13 and e==1 and c=='on_off' and n=='set');table.insert(log,a.on and 'on' or 'off') end
- automation.invoke_local=function(n,a) assert(n=='demo.note' and a.text=='quoted "note"\\nwith \\\\ and control '..string.char(0));table.insert(log,'note') end
+ automation.call=function(n,a) assert(n=='demo.note' and a.value==2.5 and a.text=='quoted "note"\\nwith \\\\ and control '..string.char(0));table.insert(log,'note') end
  automation.delay=function(s)assert(s==1);table.insert(log,'delay')end
  automation.skip=function(reason) error({reason}) end
  local ok,msg=pcall(fn);if not ok then assert(type(msg)=='table' and #log==0);return msg[1] end

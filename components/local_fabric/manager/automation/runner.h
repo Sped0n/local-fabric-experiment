@@ -5,14 +5,14 @@
 #define RULE_MAX_STEPS 8
 #define RULE_MAX_DELAY_SECONDS 86400
 
-typedef enum { STEP_DEVICE, STEP_LOCAL, STEP_DELAY } step_kind_t;
+typedef enum { STEP_DEVICE, STEP_HOOK, STEP_DELAY } step_kind_t;
 typedef struct automation_step {
     struct automation_step *next;
     step_kind_t kind;
     char *args;
     union {
         unsigned delay_seconds;
-        const fabric_local_action_t *local_action;
+        const fabric_automation_hook_t *hook;
         struct {
             fabric_manager_device_id_t id;
             uint16_t endpoint;

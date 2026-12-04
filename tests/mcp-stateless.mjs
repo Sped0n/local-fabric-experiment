@@ -101,9 +101,9 @@ const resources = (
 ).result.resources.map((r) => r.uri);
 assert(
   resources.includes("fabric://automation/rules") &&
-    resources.includes("fabric://automation/actions"),
+    resources.includes("fabric://automation/hooks"),
 );
-const note = (await client.read("fabric://automation/actions")).find(
+const note = (await client.read("fabric://automation/hooks")).find(
   (a) => a.name === "demo.enqueue_note",
 );
 assert.equal(note.arguments.text.type, "string");
@@ -111,7 +111,9 @@ assert(note.description);
 const tools = (await (await post("tools/list", {})).json()).result.tools;
 const schema = tools.find((t) => t.name === "rule.update").inputSchema
   .properties;
-assert.equal(schema.slot.maximum, 32);
+for (const key of ["rule_id", "revision"]) {
+  assert.deepEqual(schema[key], { type: "integer", minimum: 1, maximum: 0xffffffff });
+}
 assert(schema.definition.required.includes("when"));
 const signal = AbortSignal.timeout(20000);
 // Both clients start at request ID 1. Stream lifetimes must still be independent.

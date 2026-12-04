@@ -56,7 +56,7 @@ assert(count <= available, "not enough free rules");
 const writer = ruleClient(c),
   ids = [];
 const note = (step) =>
-  `automation.invoke_local('demo.enqueue_note',{text='${step}'})`;
+  `automation.call('demo.enqueue_note',{text='${step}'})`;
 function definition(i) {
   const [a, b] = [
     [temp, hum],

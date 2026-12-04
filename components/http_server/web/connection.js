@@ -23,7 +23,7 @@ const [devices, setDevices] = createStore([]),
   [weather, setWeather] = createSignal(null),
   [deviceActivity, setDeviceActivity] = createSignal(null),
   [rules, setRules] = createSignal(null),
-  [localActions, setLocalActions] = createSignal([]);
+  [hooks, setHooks] = createSignal([]);
 
 const resources = {
   "fabric://status": setStatus,
@@ -40,7 +40,7 @@ const resources = {
     ),
   "fabric://devices/state": (s) => setDeviceState(reconcile(s.devices)),
   "fabric://activity": setDeviceActivity,
-  "fabric://automation/actions": setLocalActions,
+  "fabric://automation/hooks": setHooks,
   "fabric://automation/rules": setRules,
 };
 
@@ -92,7 +92,7 @@ function connect() {
       setRules(null);
       setDeviceActivity(null);
       setWeather(null);
-      setLocalActions([]);
+      setHooks([]);
       return;
     }
     const abort = new AbortController();
@@ -146,7 +146,7 @@ export {
   deviceActivity,
   rules,
   setRules,
-  localActions,
+  hooks,
   attempt,
   status,
   weather,

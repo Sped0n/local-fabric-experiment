@@ -80,8 +80,8 @@ static void process(automation_runner_t *r, action_run_t *run)
     } else {
         run->phase = WAITING_REPLY;
         xSemaphoreGive(r->lock);
-        esp_err_t err = p->kind == STEP_LOCAL
-            ? p->local_action->try_enqueue(p->local_action->context, p->args)
+        esp_err_t err = p->kind == STEP_HOOK
+            ? p->hook->try_enqueue(p->hook->context, p->args)
             : fabric_manager_invoke_action(r->manager, p->device.id, p->device.endpoint, p->cluster, p->device.action,
                                            p->args, completed, run);
         xSemaphoreTake(r->lock, portMAX_DELAY);

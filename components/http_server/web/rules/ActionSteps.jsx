@@ -68,7 +68,7 @@ export function ActionSteps(p) {
                         })
                       }
                     >
-                      <Show when={step().native}>
+                      <Show when={step().hook}>
                         <p>{a().meta.description}</p>
                       </Show>
                       <Fields

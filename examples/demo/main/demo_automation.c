@@ -19,7 +19,7 @@ static esp_err_t enqueue_note(void *ctx, const char *args)
 esp_err_t demo_start_automation(fabric_manager_handle_t manager, fabric_automation_t *out)
 {
     static const fabric_automation_arg_t fields[] = {{"text", FABRIC_AUTOMATION_ARG_STRING}};
-    static const fabric_local_action_t actions[] = {{.name = "demo.enqueue_note",
+    static const fabric_automation_hook_t hooks[] = {{.name = "demo.enqueue_note",
                                                      .description = "Queue a text note for the board console.",
                                                      .arguments = fields,
                                                      .argument_count = 1,
@@ -27,7 +27,7 @@ esp_err_t demo_start_automation(fabric_manager_handle_t manager, fabric_automati
     esp_err_t err = esp_event_handler_register(DEMO_NOTE, 0, log_note, NULL);
     if (err != ESP_OK)
         return err;
-    err = fabric_automation_init(manager, actions, 1, out);
+    err = fabric_automation_init(manager, hooks, 1, out);
     if (err != ESP_OK) {
         esp_event_handler_unregister(DEMO_NOTE, 0, log_note);
         return err;

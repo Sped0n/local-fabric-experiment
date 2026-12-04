@@ -72,7 +72,7 @@ try {
   const first = await save("guard", {
     when: path,
     source:
-      "if not event.current then return end; automation.invoke_local('demo.enqueue_note',{text='private-action-payload'}); return automation.skip('expected false',event.current)",
+      "if not event.current then return end; automation.call('demo.enqueue_note',{text='private-action-payload'}); return automation.skip('expected false',event.current)",
   });
   await report(true);
   const skipped = await detail((await finished("guard", "skipped")).id);
@@ -86,7 +86,7 @@ try {
   );
   await save("waiting", {
     when: path,
-    source: `automation.delay(60); automation.invoke_local('demo.enqueue_note',{text='private-action-payload'})`,
+    source: `automation.delay(60); automation.call('demo.enqueue_note',{text='private-action-payload'})`,
   });
   await report(true);
   // Trigger reaches its 60-second delay, but pending and ignored retriggers do not publish a trace.

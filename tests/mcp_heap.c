@@ -151,7 +151,7 @@ static void measure_rule(fabric_manager_handle_t manager, fabric_automation_t au
              "{\"enabled\":true,\"when\":{\"device\":%" PRIu32
              ",\"endpoint\":1,\"cluster\":\"pressure_measurement\",\"property\":\"pressure_hpa\"},\"source\":\"if "
              "matter.get_property(%" PRIu32
-             ",1,'thermostat','local_temperature_c') then automation.invoke_local('record',{}) end\"}",
+             ",1,'thermostat','local_temperature_c') then automation.call('record',{}) end\"}",
              device, device);
     fabric_rule_version_t v;
     ESP_ERROR_CHECK(fabric_automation_write(automation, (fabric_rule_version_t){0}, def, &v, why, sizeof(why)));
@@ -169,7 +169,7 @@ static void measure_rule(fabric_manager_handle_t manager, fabric_automation_t au
         if (before > low && before - low > peak)
             peak = before - low;
     }
-    ESP_LOGI("heap", "report to local action: eval_calls=%u eval_bytes=%u peak_psram=%u", (calls - start_calls) / 8,
+    ESP_LOGI("heap", "report to hook: eval_calls=%u eval_bytes=%u peak_psram=%u", (calls - start_calls) / 8,
              (requested - start_bytes) / 8, peak);
     measured_task = NULL;
     char *json = NULL;

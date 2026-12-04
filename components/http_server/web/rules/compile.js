@@ -74,6 +74,7 @@ function validValue(v, s) {
         (v === s.value || s.enum?.some((x) => (x?.value ?? x) === v))
       );
     case "integer":
+    case "float":
     case "number":
       return (
         Number.isFinite(v) &&
@@ -112,17 +113,17 @@ function step(s, actions) {
       fail("Delay must be 1–86400 seconds");
     return "automation.delay(" + s.delay_s + ")";
   }
-  const hook = typeof s.native === "string";
+  const hook = typeof s.hook === "string";
   const a = actions.find((x) =>
     hook
-      ? x.native === s.native
-      : !x.native &&
+      ? x.hook === s.hook
+      : !x.hook &&
         x.device === s.device &&
         x.endpoint === s.endpoint &&
         x.cluster === s.cluster &&
         x.name === s.name,
   );
-  if (!a) fail("Unknown action: " + (s.native ?? s.name));
+  if (!a) fail("Unknown action: " + (s.hook ?? s.name));
   const specs = Object.entries(a.meta.arguments ?? {}),
     args = s.arguments ?? {};
   if (
@@ -136,13 +137,13 @@ function step(s, actions) {
           new TextEncoder().encode(args[k]).length > 512),
     )
   )
-    fail("Invalid arguments for " + (s.native ?? s.name));
+    fail("Invalid arguments for " + (s.hook ?? s.name));
   const table =
     "{" +
     specs.map(([k]) => "[" + quote(k) + "]=" + literal(args[k])).join(",") +
     "}";
   return hook
-    ? "automation.invoke_local(" + quote(s.native) + "," + table + ")"
+    ? "automation.call(" + quote(s.hook) + "," + table + ")"
     : "matter.invoke_action(" +
         [s.device, s.endpoint, quote(s.cluster), quote(s.name), table].join(
           ",",
@@ -250,6 +251,13 @@ function compileVisual(rule, editor, properties, actions) {
     lines.push("else", ...otherwise.map((s) => step(s, actions)), "end");
   }
   return lines.join("\n");
+}
+// Older saved visual steps used `native` for the registered hook name.
+export function restoreSteps(steps) {
+  if (Array.isArray(steps)) return steps.map(restoreSteps);
+  if (!steps?.native) return steps;
+  const { native, ...step } = steps;
+  return { ...step, hook: native };
 }
 export function savedRule(draft, properties, actions) {
   const rule = { enabled: draft.enabled, title: draft.title };

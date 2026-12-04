@@ -13,7 +13,7 @@ const char *const mcp_resource_uris[MCP_RESOURCE_COUNT] = {[MCP_STATUS] = "fabri
                                                            [MCP_ACTIVITY] = "fabric://activity",
                                                            [MCP_WEATHER] = "fabric://weather",
                                                            [MCP_RULES] = "fabric://automation/rules",
-                                                           [MCP_ACTIONS] = "fabric://automation/actions",
+                                                           [MCP_HOOKS] = "fabric://automation/hooks",
                                                            [MCP_RUNS] = "fabric://automation/runs"};
 int mcp_resource_index(const char *uri)
 {
@@ -212,8 +212,8 @@ static esp_err_t read_resource(httpd_req_t *r, const char *id, const char *uri)
 #if CONFIG_FABRIC_AUTOMATION
     if (index == MCP_RULES)
         fabric_automation_list(automation, &json);
-    if (index == MCP_ACTIONS)
-        fabric_automation_list_actions(automation, &json);
+    if (index == MCP_HOOKS)
+        fabric_automation_list_hooks(automation, &json);
     if (index == MCP_RUNS)
         fabric_automation_runs(automation, 0, &json);
 #endif

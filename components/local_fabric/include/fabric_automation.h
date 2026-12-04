@@ -13,7 +13,7 @@ typedef enum {
     FABRIC_AUTOMATION_ARG_STRING,
     FABRIC_AUTOMATION_ARG_BOOLEAN,
     FABRIC_AUTOMATION_ARG_INTEGER,
-    FABRIC_AUTOMATION_ARG_NUMBER
+    FABRIC_AUTOMATION_ARG_FLOAT
 } fabric_automation_arg_type_t;
 typedef struct {
     const char *name;
@@ -25,10 +25,10 @@ typedef struct {
     size_t argument_count;
     fabric_automation_enqueue_fn try_enqueue;
     void *context;
-} fabric_local_action_t;
+} fabric_automation_hook_t;
 // Create the default IDF event loop before init. Start application SNTP afterwards so the engine observes first sync.
 // The registration table, metadata and contexts remain valid for the lifetime of the service.
-esp_err_t fabric_automation_init(fabric_manager_handle_t manager, const fabric_local_action_t *actions, size_t count,
+esp_err_t fabric_automation_init(fabric_manager_handle_t manager, const fabric_automation_hook_t *hooks, size_t count,
                                  fabric_automation_t *out);
 #define FABRIC_AUTOMATION_SLOTS 32
 // Create with {0,0}; replace or remove (NULL definition) with the last observed version.
@@ -39,8 +39,8 @@ typedef struct {
 esp_err_t fabric_automation_write(fabric_automation_t service, fabric_rule_version_t expected, const char *definition,
                                   fabric_rule_version_t *committed, char *diagnostic, size_t size);
 esp_err_t fabric_automation_list(fabric_automation_t service, char **owned_json);
-/** Immutable local action catalog (name, description and arguments); caller frees the JSON with free(). */
-esp_err_t fabric_automation_list_actions(fabric_automation_t service, char **owned_json);
+/** Immutable hook catalog (name, description and arguments); caller frees the JSON with free(). */
+esp_err_t fabric_automation_list_hooks(fabric_automation_t service, char **owned_json);
 /** Zero returns the trace index; a run ID returns one retained, finished trace. Caller frees JSON. */
 esp_err_t fabric_automation_runs(fabric_automation_t service, uint32_t id, char **owned_json);
 // Read the cached weather resource (no network I/O). Caller frees the JSON.

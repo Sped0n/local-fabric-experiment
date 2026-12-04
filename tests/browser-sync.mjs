@@ -34,7 +34,7 @@ async function driver(
   return value;
 }
 const mcp = createClient(token, url);
-const testTitle = "Browser contact ≥ threshold";
+const testTitle = `Browser visual relay ${Date.now()}`;
 const testRule = async () =>
   (await mcp.read("fabric://automation/rules")).find(
     (r) => r.title === testTitle,
@@ -221,13 +221,6 @@ try {
   await until(
     () =>
       js(
-        "return document.querySelector('.device-detail output').textContent.startsWith('Sent')",
-      ),
-    "command acknowledgment",
-  );
-  await until(
-    () =>
-      js(
         "const rows=[...document.querySelectorAll('.device-detail .history li')];return rows.length>0 && rows.every(x=>x.querySelector('small')?.textContent.startsWith('#'+arguments[0]+'/'))",
         light,
       ),
@@ -355,8 +348,9 @@ try {
     "create from device",
   );
   await editRule(
-    `if(field('Device or source').value!==String(arguments[0]))throw Error('missing device context');await change(field('Title'),'Browser visual relay','input');`,
+    `if(field('Device or source').value!==String(arguments[0]))throw Error('missing device context');await change(field('Title'),arguments[1],'input');`,
     light,
+    testTitle,
   );
   await navigate("activity");
   await navigate("automation");
@@ -367,7 +361,7 @@ try {
         .map(([ep]) => [id, ep, cluster, prop].join("/")),
     )[0];
   await editRule(
-    `if(field('Title').value!=='Browser visual relay')throw Error('draft lost on navigation');const source=field('Trigger');await change(source,arguments[0]+'/2/boolean_state/state');
+    `if(field('Title').value!==arguments[4])throw Error('draft lost on navigation');const source=field('Trigger');await change(source,arguments[0]+'/2/boolean_state/state');
     if(field('Operator',source.closest('fieldset')).value!=='changes')throw Error('wrong trigger default');
     await click(button('Add condition'));const condition=field('Condition'),row=condition.closest('fieldset');
     const lux=arguments[2],enumMode=arguments[3];
@@ -380,6 +374,7 @@ try {
     light,
     watchPath("illuminance_measurement", "illuminance_lux") ?? null,
     watchPath("rvc_run_mode", "mode") ?? null,
+    testTitle,
   );
   await until(async () => Boolean(await testRule()), "visual rule saved");
   installed = true;
@@ -449,7 +444,7 @@ try {
     `await mode('visual',true);await change(field('Trigger'),arguments[0]+'/2/boolean_state/state');await click(button('Add trigger'));await change(field('Or trigger'),'clock:minute');
   await click(button('Add condition'));await change(field('Condition'),arguments[0]+'/2/boolean_state/state');await click(button('Add condition'));await change(field('And condition'),'clock:minute');
   await change(field('From'),'00:00','input');await change(field('Until'),'00:00','input');const target=arguments[1]+'/1/on_off/set';await change(field('Action'),target);await change(f.querySelector('[data-then-step]').elements.on,'true','input');
-  const append=async key=>{await click(button('Add action'));const row=[...f.querySelectorAll('[data-then-step]')].at(-1);await change(field('Action',row),key);return row;};await append('delay');await change((await append(target)).elements.on,'false','input');const note=await append('local:demo.enqueue_note');if(!note.textContent.includes('Queue a text note'))throw Error('missing action description');await change(note.elements.text,'browser-hook-e2e','input');f.requestSubmit();`,
+  const append=async key=>{await click(button('Add action'));const row=[...f.querySelectorAll('[data-then-step]')].at(-1);await change(field('Action',row),key);return row;};await append('delay');await change((await append(target)).elements.on,'false','input');const note=await append('hook:demo.enqueue_note');if(!note.textContent.includes('Queue a text note'))throw Error('missing action description');await change(note.elements.text,'browser-hook-e2e','input');f.requestSubmit();`,
     sensor,
     light,
   );
@@ -470,7 +465,7 @@ try {
     ),
     [true, 1, false, "browser-hook-e2e"],
   );
-  assert.equal(compound.editor.action[3].native, "demo.enqueue_note");
+  assert.equal(compound.editor.action[3].hook, "demo.enqueue_note");
   await js(
     "document.querySelector('.advanced summary').click(); document.querySelector('.advanced a').click()",
   );

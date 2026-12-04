@@ -41,7 +41,7 @@ With 32 saved definitions of 3,072 bytes each, five emulator list reads held the
 
 The five resource payloads were byte-identical. MCP quotes text directly into the final reply and releases the resource before sending. Small metadata reads use 116 more peak PSRAM bytes in exchange for lower internal usage. Full-state reads also avoid allocating the envelope for each cluster.
 
-A second workload sent eight pressure reports. Each ran Lua, read a thermostat scalar and completed a local action. Evaluation-worker allocations fell from 147 to 129 per run (6,908 → 6,223 requested bytes); whole-pipeline peak PSRAM fell from 6,252 to 5,820 bytes. Eight disabled rules with ~1.5 KiB Lua bodies retained 14,612 → 2,284 PSRAM bytes. Disabled rules are still validated and stored in full; enabling one loads its executable source into RAM.
+A second workload sent eight pressure reports. Each ran Lua, read a thermostat scalar and completed a hook. Evaluation-worker allocations fell from 147 to 129 per run (6,908 → 6,223 requested bytes); whole-pipeline peak PSRAM fell from 6,252 to 5,820 bytes. Eight disabled rules with ~1.5 KiB Lua bodies retained 14,612 → 2,284 PSRAM bytes. Disabled rules are still validated and stored in full; enabling one loads its executable source into RAM.
 
 To reproduce from `examples/demo`, use a separate build directory and SDK configuration. Do not flash the profile fixture.
 

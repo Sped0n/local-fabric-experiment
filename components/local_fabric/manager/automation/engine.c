@@ -5,7 +5,7 @@
 #include "esp_timer.h"
 #include "fabric_automation.h"
 #include "lauxlib.h"
-#include "local_actions.h"
+#include "hooks.h"
 #include "lua.h"
 #include "nvs.h"
 #include "nvs_flash.h"
@@ -53,8 +53,8 @@ typedef struct {
 } rule_t;
 struct fabric_automation {
     fabric_manager_handle_t manager;
-    const fabric_local_action_t *actions;
-    size_t action_count;
+    const fabric_automation_hook_t *hooks;
+    size_t hook_count;
     nvs_handle_t storage;
     rule_t *slots[SLOT_COUNT];
     automation_runner_t *runner;
@@ -198,7 +198,7 @@ static bool clock_ready(fabric_automation_t a)
 } // VM execution is serialized by service mutex.
 // Advertised action arguments are flat named scalars. Do not recursively walk
 // arbitrary Lua tables or retain pointers to VM-managed strings after the call.
-static char *action_args(lua_State *L, int index, const fabric_local_action_t *local)
+static char *action_args(lua_State *L, int index, const fabric_automation_hook_t *hook)
 {
     luaL_checktype(L, index, LUA_TTABLE);
     cJSON *obj = cJSON_CreateObject();
@@ -230,7 +230,7 @@ static char *action_args(lua_State *L, int index, const fabric_local_action_t *l
         }
         lua_pop(L, 1);
     }
-    char *args = ok && (!local || local_action_args_valid(local, obj)) ? cJSON_PrintUnformatted(obj) : NULL;
+    char *args = ok && (!hook || hook_args_valid(hook, obj)) ? cJSON_PrintUnformatted(obj) : NULL;
     cJSON_Delete(obj);
     return args;
 }
@@ -258,16 +258,16 @@ static int delay(lua_State *L)
     p->delay_seconds = seconds;
     return 0;
 }
-static int invoke_local(lua_State *L)
+static int call_hook(lua_State *L)
 {
     fabric_automation_t service = context(L)->service;
     const char *name = name_arg(L, 1, 48);
-    const fabric_local_action_t *action = local_action_find(service->actions, service->action_count, name);
-    if (!action)
-        return luaL_error(L, "unknown local action");
-    automation_step_t *p = append_step(L, STEP_LOCAL, 0);
-    p->local_action = action;
-    p->args = action_args(L, 2, action);
+    const fabric_automation_hook_t *hook = hook_find(service->hooks, service->hook_count, name);
+    if (!hook)
+        return luaL_error(L, "unknown hook");
+    automation_step_t *p = append_step(L, STEP_HOOK, 0);
+    p->hook = hook;
+    p->args = action_args(L, 2, hook);
     return p->args ? 0 : luaL_error(L, "invalid action arguments");
 }
 static int invoke_device(lua_State *L)
@@ -374,8 +374,10 @@ static int run_body(lua_State *L)
     lua_setfield(L, -2, "weather");
     lua_pushcfunction(L, local_time);
     lua_setfield(L, -2, "local_time");
-    lua_pushcfunction(L, invoke_local);
-    lua_setfield(L, -2, "invoke_local");
+    lua_pushcfunction(L, call_hook);
+    lua_setfield(L, -2, "call");
+    lua_pushcfunction(L, call_hook);
+    lua_setfield(L, -2, "invoke_local"); // Saved Lua rules from before the hook rename.
     lua_setglobal(L, "automation");
     lua_newtable(L);
     lua_pushcfunction(L, get_property);
@@ -434,8 +436,8 @@ static void action_done(void *ctx, unsigned slot, const automation_trace_start_t
     if (err != ESP_OK) {
         if (!failed)
             snprintf(reason, sizeof(reason), "Cannot start sequence: %s", esp_err_to_name(err));
-        else if (failed->kind == STEP_LOCAL)
-            snprintf(reason, sizeof(reason), "Step %u: %s: %s", position, failed->local_action->name,
+        else if (failed->kind == STEP_HOOK)
+            snprintf(reason, sizeof(reason), "Step %u: %s: %s", position, failed->hook->name,
                      esp_err_to_name(err));
         else
             snprintf(reason, sizeof(reason), "Step %u: #%lu/%u %s.%s: %s", position, (unsigned long)failed->device.id,
@@ -975,21 +977,21 @@ done:
     destroy(r);
     return err;
 }
-esp_err_t fabric_automation_list_actions(fabric_automation_t a, char **out)
+esp_err_t fabric_automation_list_hooks(fabric_automation_t a, char **out)
 {
-    return a ? local_actions_json(a->actions, a->action_count, out) : ESP_ERR_INVALID_ARG;
+    return a ? hooks_json(a->hooks, a->hook_count, out) : ESP_ERR_INVALID_ARG;
 }
-esp_err_t fabric_automation_init(fabric_manager_handle_t manager, const fabric_local_action_t *actions, size_t count,
+esp_err_t fabric_automation_init(fabric_manager_handle_t manager, const fabric_automation_hook_t *hooks, size_t count,
                                  fabric_automation_t *out)
 {
-    if (!manager || !out || !local_actions_valid(actions, count))
+    if (!manager || !out || !hooks_valid(hooks, count))
         return ESP_ERR_INVALID_ARG;
     fabric_automation_t a = calloc(1, sizeof(*a));
     if (!a)
         return ESP_ERR_NO_MEM;
     a->manager = manager;
-    a->actions = actions;
-    a->action_count = count;
+    a->hooks = hooks;
+    a->hook_count = count;
     a->trace = fabric_calloc(1, sizeof(*a->trace));
     a->runner = automation_runner_create(a->manager, actions_finished, action_done, a);
     a->mutex = xSemaphoreCreateMutex();

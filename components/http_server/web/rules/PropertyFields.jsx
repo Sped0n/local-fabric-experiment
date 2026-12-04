@@ -9,8 +9,8 @@ const pathKey = (p) =>
       ? "clock:" + p.clock
       : p?.delay_s !== undefined
         ? "delay"
-        : p?.native
-          ? "local:" + p.native
+        : p?.hook
+          ? "hook:" + p.hook
           : p?.device
             ? [p.device, p.endpoint, p.cluster, p.property ?? p.name].join("/")
             : "";
@@ -45,7 +45,7 @@ function Selector(p) {
           ? "clock"
           : o.delay_s !== undefined
             ? "delay"
-            : "local";
+            : "hook";
   const groups = () => [...new Set(p.options.map(group))];
   const [chosen, choose] = createSignal(
     p.initialDevice ? String(p.initialDevice) : "",
@@ -76,7 +76,7 @@ function Selector(p) {
                     clock: "Local clock",
                     weather: "Outdoor weather",
                     delay: "Delay",
-                    local: "Local actions",
+                    hook: "Hooks",
                   }[key] ??
                   key}
               </option>
@@ -125,7 +125,7 @@ function describePath(path, items) {
     return "Local clock";
   }
   if (path.delay_s !== undefined) return "Wait " + path.delay_s + " s";
-  if (path.native) return path.native;
+  if (path.hook) return path.hook;
   if (!path.device) return "";
   const name =
     devices.find((d) => d.device_id === path.device)?.name ?? "#" + path.device;

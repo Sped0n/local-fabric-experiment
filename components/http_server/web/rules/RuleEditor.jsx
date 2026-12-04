@@ -1,5 +1,5 @@
 import { createSignal, createMemo, For, Show } from "solid-js";
-import { rules, setRules, localActions, mcp } from "../connection.js";
+import { rules, setRules, hooks, mcp } from "../connection.js";
 import { showToast } from "../Toast.jsx";
 import { Glyph } from "../Glyph.jsx";
 import { parameters } from "../fields.jsx";
@@ -7,7 +7,7 @@ import { describePath, pathKey, paths } from "./PropertyFields.jsx";
 import { weatherFields } from "../weather.js";
 import { WatchFields } from "./WatchFields.jsx";
 import { ConditionFields } from "./ConditionFields.jsx";
-import { savedRule } from "./compile.js";
+import { restoreSteps, savedRule } from "./compile.js";
 import { Traces } from "./Traces.jsx";
 import { ActionSteps } from "./ActionSteps.jsx";
 
@@ -137,7 +137,12 @@ function Editor(p) {
           independent: original.independent,
           // Never reinterpret a saved rule from a different trigger model.
           ...(original.editor?.triggers
-            ? { ...original.editor, mode: "visual" }
+            ? {
+                ...original.editor,
+                action: restoreSteps(original.editor.action),
+                otherwise: restoreSteps(original.editor.otherwise),
+                mode: "visual",
+              }
             : { mode: "raw", source: original.source }),
         },
   );
@@ -156,8 +161,8 @@ function Editor(p) {
   const props = createMemo(propertyOptions),
     actions = createMemo(() => [
       ...paths("actions"),
-      ...localActions().map((a) => ({
-        native: a.name,
+      ...hooks().map((a) => ({
+        hook: a.name,
         label: a.name,
         meta: a,
       })),
