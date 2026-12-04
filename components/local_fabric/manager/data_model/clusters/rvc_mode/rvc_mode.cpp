@@ -65,6 +65,15 @@ cJSON *encode_tag(const chip::app::Clusters::RvcRunMode::Structs::ModeTagStruct:
     return cJSON_CreateString(id);
 }
 
+// Takes ownership even if the array cannot accept the item.
+bool append_owned(cJSON *array, cJSON *item)
+{
+    if (cJSON_AddItemToArray(array, item))
+        return true;
+    cJSON_Delete(item);
+    return false;
+}
+
 template <typename Modes, size_t N>
 CHIP_ERROR decode_supported_modes(chip::TLV::TLVReader &reader, cluster_state *storage,
                                   const char *const (&cluster_tags)[N])
@@ -94,17 +103,14 @@ CHIP_ERROR decode_supported_modes(chip::TLV::TLVReader &reader, cluster_state *s
         size_t tag_count = 0;
         while (tag.Next()) {
             VerifyOrReturnError(++tag_count <= 8, CHIP_ERROR_INVALID_TLV_ELEMENT); // Mode Base limit per option.
-            json_owner name(encode_tag(tag.GetValue(), cluster_tags), cJSON_Delete);
-            VerifyOrReturnError(name && cJSON_AddItemToArray(tags, name.get()), CHIP_ERROR_NO_MEMORY);
-            (void)name.release();
+            VerifyOrReturnError(append_owned(tags, encode_tag(tag.GetValue(), cluster_tags)), CHIP_ERROR_NO_MEMORY);
         }
         ReturnErrorOnFailure(tag.GetStatus());
         if (const cJSON *previous = find_mode(modes.get(), option.mode)) {
             VerifyOrReturnError(cJSON_Compare(previous, choice.get(), true), CHIP_ERROR_INVALID_TLV_ELEMENT);
             continue;
         }
-        VerifyOrReturnError(cJSON_AddItemToArray(modes.get(), choice.get()), CHIP_ERROR_NO_MEMORY);
-        (void)choice.release();
+        VerifyOrReturnError(append_owned(modes.get(), choice.release()), CHIP_ERROR_NO_MEMORY);
     }
     ReturnErrorOnFailure(iterator.GetStatus());
     VerifyOrReturnError(storage->metadata.reset(modes.release()), CHIP_ERROR_NO_MEMORY);
