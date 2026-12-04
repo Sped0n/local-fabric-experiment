@@ -96,7 +96,7 @@ CHIP_ERROR decode_supported_modes(chip::TLV::TLVReader &reader, cluster_state *s
             VerifyOrReturnError(++tag_count <= 8, CHIP_ERROR_INVALID_TLV_ELEMENT); // Mode Base limit per option.
             json_owner name(encode_tag(tag.GetValue(), cluster_tags), cJSON_Delete);
             VerifyOrReturnError(name && cJSON_AddItemToArray(tags, name.get()), CHIP_ERROR_NO_MEMORY);
-            name.release();
+            (void)name.release();
         }
         ReturnErrorOnFailure(tag.GetStatus());
         if (const cJSON *previous = find_mode(modes.get(), option.mode)) {
@@ -104,7 +104,7 @@ CHIP_ERROR decode_supported_modes(chip::TLV::TLVReader &reader, cluster_state *s
             continue;
         }
         VerifyOrReturnError(cJSON_AddItemToArray(modes.get(), choice.get()), CHIP_ERROR_NO_MEMORY);
-        choice.release();
+        (void)choice.release();
     }
     ReturnErrorOnFailure(iterator.GetStatus());
     VerifyOrReturnError(storage->metadata.reset(modes.release()), CHIP_ERROR_NO_MEMORY);
