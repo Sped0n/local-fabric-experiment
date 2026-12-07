@@ -24,7 +24,7 @@ assert(
 );
 const metadata = "fabric://devices/metadata",
   rules = "fabric://automation/rules",
-  runs = "fabric://automation/runs";
+  traces = "fabric://automation/traces";
 const on = `fabric://devices/${light}/endpoints/${lightEp}/clusters/on_off/properties/on`;
 const sensor = `fabric://devices/${contact}/endpoints/${contactEp}/clusters/boolean_state/properties/state`;
 const title = `sdk-${randomUUID().slice(0, 8)}`;
@@ -58,7 +58,7 @@ async function until(label, check) {
   throw Error(`Timed out: ${label}`);
 }
 async function lightOn(value) {
-  await success("device.action", {
+  await success("device.invoke", {
     device_id: light,
     endpoint_id: lightEp,
     cluster: "on_off",
@@ -85,7 +85,7 @@ let changedIdentity = false,
 try {
   assert((await pipe.stat()).isFIFO());
   await client.connect(
-    new StreamableHTTPClientTransport(new URL("/mcp", env.FABRIC_URL), {
+    new StreamableHTTPClientTransport(new URL("/ui/mcp", env.FABRIC_URL), {
       requestInit: {
         headers: { Authorization: `Bearer ${env.FABRIC_TOKEN}` },
         redirect: "error",
@@ -110,7 +110,7 @@ try {
   client.setNotificationHandler("notifications/resources/updated", (n) =>
     notified.add(n.params.uri),
   );
-  const uris = [metadata, rules, runs, on, sensor];
+  const uris = [metadata, rules, traces, on, sensor];
   sub = await client.listen({ resourceSubscriptions: uris }, options);
   assert.deepEqual(
     new Set(sub.honoredFilter.resourceSubscriptions),
@@ -154,16 +154,16 @@ try {
   );
   changedValues = true;
   await setContact(!originalContact);
-  await until("contact, light and finished run notifications", () =>
-    [on, sensor, runs].every((uri) => notified.has(uri)),
+  await until("contact, light and trace notifications", () =>
+    [on, sensor, traces].every((uri) => notified.has(uri)),
   );
   assert.equal((await read(on)).value, !originalLight);
-  const row = (await read(runs)).finished.find(
+  const row = (await read(traces)).finished.find(
     (r) => r.rule_id === saved.rule_id && r.title === title,
   );
   assert(row && row.outcome === "completed" && row.elapsed_ms >= 1000);
-  assert.deepEqual(await read(`${runs}/${row.id}`), row);
-  const activity = await read("fabric://activity");
+  assert.deepEqual(await read(`${traces}/${row.id}`), row);
+  const activity = await read("fabric://devices/activity");
   assert(
     activity.some(
       (r) =>
@@ -191,7 +191,7 @@ try {
     undefined,
   );
   version = null;
-  assert.deepEqual(await read(`${runs}/${row.id}`), row);
+  assert.deepEqual(await read(`${traces}/${row.id}`), row);
   console.log(
     `PASS: rename/room, invalid edit preserved rule, physical report → delayed lamp action → trace #${row.id} (${row.elapsed_ms} ms), activity and trace after removal`,
   );

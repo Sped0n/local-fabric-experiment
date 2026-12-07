@@ -39,15 +39,15 @@ void fabric_http_status_changed(void)
 #if CONFIG_FABRIC_AUTOMATION
 static void rules_changed(void *ctx, fabric_automation_view_t view)
 {
-    changed(1u << (view == FABRIC_AUTOMATION_WEATHER    ? MCP_WEATHER
-                       : view == FABRIC_AUTOMATION_RUNS ? MCP_RUNS
+    changed(1u << (view == FABRIC_AUTOMATION_WEATHER    ? MCP_AUTOMATION_WEATHER
+                       : view == FABRIC_AUTOMATION_TRACES ? MCP_TRACES
                                                         : MCP_RULES));
 }
 #endif
 static void devices_changed(void *ctx, uint32_t views, uint32_t devices)
 {
     uint32_t mask = (views & FABRIC_MATTER_NODES ? 1u << MCP_NODES : 0) | (views & FABRIC_DEVICE_METADATA ? 1u << MCP_METADATA : 0) |
-        (views & FABRIC_DEVICE_STATE ? 1u << MCP_STATE : 0) | (views & FABRIC_DEVICE_ACTIVITY ? 1u << MCP_ACTIVITY : 0);
+        (views & FABRIC_DEVICE_STATE ? 1u << MCP_STATE : 0) | (views & FABRIC_DEVICE_ACTIVITY ? 1u << MCP_DEVICE_ACTIVITY : 0);
     portENTER_CRITICAL(&lock);
     for (size_t i = 0; i < 6; i++) {
         streams[i].dirty |= streams[i].interests & mask;
@@ -164,7 +164,7 @@ static void stream_loop(void *arg)
     release_stream(s);
     vTaskDelete(NULL);
 }
-esp_err_t mcp_subscriptions_listen(httpd_req_t *r, const char *id, const cJSON *params)
+esp_err_t mcp_subscriptions_listen(httpd_req_t *r, const char *id, const cJSON *params, bool web_ui)
 {
     const cJSON *filter = cJSON_GetObjectItemCaseSensitive(params, "notifications"),
                 *uris = cJSON_GetObjectItemCaseSensitive(filter, "resourceSubscriptions");
@@ -199,7 +199,7 @@ esp_err_t mcp_subscriptions_listen(httpd_req_t *r, const char *id, const cJSON *
             cJSON_Delete(accepted);
             return mcp_error(r, id, -32602, "Expected resource URI");
         }
-        int32_t index = mcp_resource_index(uri);
+        int32_t index = mcp_resource_index(uri, web_ui);
         if (index >= 0) {
             if (slot.interests & (1u << index)) {
                 continue;

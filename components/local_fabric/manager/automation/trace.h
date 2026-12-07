@@ -23,7 +23,7 @@ typedef struct {
 typedef struct {
     uint32_t next_id;
     ring_index_t ring;
-    automation_trace_record_t finished[CONFIG_FABRIC_AUTOMATION_RUN_HISTORY_CAPACITY];
+    automation_trace_record_t finished[CONFIG_FABRIC_AUTOMATION_TRACE_CAPACITY];
 } automation_trace_ring_t;
 // All calls are serialized by the automation worker's owner lock.
 void automation_trace_append(automation_trace_ring_t *h, const automation_trace_start_t *start, int64_t end_us,

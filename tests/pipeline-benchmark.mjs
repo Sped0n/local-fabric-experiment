@@ -8,7 +8,7 @@ import { createClient } from "../components/http_server/web/mcp.js";
 const { FABRIC_URL, FABRIC_TOKEN, FABRIC_PIPE, CONTACT_ID, LIGHT_ID } =
   process.env;
 assert(FABRIC_URL && FABRIC_TOKEN && FABRIC_PIPE && +CONTACT_ID && +LIGHT_ID);
-const c = createClient(FABRIC_TOKEN, FABRIC_URL),
+const c = createClient(FABRIC_TOKEN, FABRIC_URL + "/ui/mcp"),
   read = (k) => c.read(`fabric://${k}`);
 const devices = (await read("devices/state")).devices;
 const door = {
@@ -53,7 +53,7 @@ const initialDoor = value(door),
 assert.equal(typeof initialDoor, "boolean");
 assert.equal(typeof initialLamp, "boolean");
 const rules = () => read("automation/rules"),
-  runs = async () => (await read("automation/runs")).finished;
+  traces = async () => (await read("automation/traces")).finished;
 const available = 32 - (await rules()).length;
 assert(count <= available, "not enough free rules");
 const writer = ruleClient(c),
@@ -115,7 +115,7 @@ async function setDoor(v) {
   await until(async () => (await get(door)) === v, "contact");
 }
 async function setLamp(v) {
-  await c.call("device.action", {
+  await c.call("device.invoke", {
     device_id: lamp.device,
     endpoint_id: 1,
     cluster: "on_off",
@@ -126,7 +126,7 @@ async function setLamp(v) {
 }
 // Timed inputs have no baseline before SNTP. Wait for evidence of wall time from this boot.
 await until(
-  async () => (await read("activity")).some((row) => row.time),
+  async () => (await read("devices/activity")).some((row) => row.time),
   "synchronized fixture clock",
   90000,
 );
@@ -143,10 +143,10 @@ try {
   }
   await sleep(300);
   for (let j = 0; j < rounds; j++) {
-    const before = Math.max(0, ...(await runs()).map((r) => r.id));
+    const before = Math.max(0, ...(await traces()).map((r) => r.id));
     await setDoor(true);
     const rr = await until(async () => {
-      const x = (await runs()).filter(
+      const x = (await traces()).filter(
         (r) => r.id > before && r.title.startsWith(owner),
       );
       return x.length >= count ? x : false;
@@ -158,7 +158,7 @@ try {
       JSON.stringify(rr.filter((r) => r.outcome !== "completed")),
     );
     const times = await until(async () => {
-      const history = await read("activity");
+      const history = await read("devices/activity");
       const trigger = history.findIndex(
         (x) =>
           x.device === door.device &&

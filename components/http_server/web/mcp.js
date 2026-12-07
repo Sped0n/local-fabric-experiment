@@ -31,10 +31,10 @@ export function request(method, params = {}, id, token) {
   };
   return { method: "POST", headers, body: JSON.stringify(body) };
 }
-export function createClient(token, base = "") {
+export function createClient(token, endpoint = "/mcp") {
   let sequence = 0;
   async function send(method, params, id, signal) {
-    const res = await fetch(base + "/mcp", {
+    const res = await fetch(endpoint, {
       ...request(method, params, id, token),
       cache: "no-store",
       signal,

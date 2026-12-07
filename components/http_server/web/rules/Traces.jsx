@@ -2,7 +2,7 @@ import { createEffect, createSignal, For, Show } from "solid-js";
 import { mcp } from "../connection.js";
 import { historyTime } from "../history.js";
 
-const uri = "fabric://automation/runs";
+const uri = "fabric://automation/traces";
 function Feed(p) {
   const [snapshot, setSnapshot] = createSignal(null),
     [error, setError] = createSignal("");
@@ -48,13 +48,13 @@ function Feed(p) {
         <For
           each={rows()}
           fallback={
-            <li>{snapshot() ? "No runs." : "Loading traces…"}</li>
+            <li>{snapshot() ? "No traces." : "Loading traces…"}</li>
           }
         >
           {(r) => (
             <li class="border-b border-divider py-1">
               <strong>
-                Run #{r.id} · {r.title || "Untitled automation"} · {r.outcome}
+                Trace #{r.id} · {r.title || "Untitled automation"} · {r.outcome}
               </strong>{" "}
               · {r.elapsed_ms} ms · {historyTime(r.time)}
               <div>{r.trigger}</div>
@@ -78,7 +78,7 @@ export function Traces(p) {
         ← {p.ruleId ? p.title || "Automation" : "Automations"}
       </a>
       <div class="view-header">
-        <h1>Run history</h1>
+        <h1>Traces</h1>
       </div>
       <Show when={p.visible}>
         <Feed ruleId={p.ruleId} />

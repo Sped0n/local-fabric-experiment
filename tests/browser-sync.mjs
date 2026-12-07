@@ -38,7 +38,7 @@ async function driver(
   }
   return value;
 }
-const mcp = createClient(token, url);
+const mcp = createClient(token, url + "/ui/mcp");
 const testTitle = `Browser visual relay ${Date.now()}`;
 const testRule = async () =>
   (await mcp.read("fabric://automation/rules")).find(
@@ -507,13 +507,13 @@ try {
   );
   await until(
     async () =>
-      (await mcp.read("fabric://automation/runs")).finished.some(
+      (await mcp.read("fabric://automation/traces")).finished.some(
         (r) => r.rule_id === compound.rule_id && r.outcome === "completed",
       ),
     "last command acknowledged",
   );
   await cmd("/window", { handle: first });
-  const feed = await mcp.read("fabric://automation/runs");
+  const feed = await mcp.read("fabric://automation/traces");
   const latest = feed.finished.find(
     (r) => r.rule_id === compound.rule_id && r.outcome === "completed",
   );
@@ -524,7 +524,7 @@ try {
   await until(
     () =>
       js(
-        "return [...document.querySelectorAll('#rules .traces li')].some(r=>r.textContent.trim().startsWith('Run #'+arguments[0]+' ·') && r.textContent.includes('false → true'))",
+        "return [...document.querySelectorAll('#rules .traces li')].some(r=>r.textContent.trim().startsWith('Trace #'+arguments[0]+' ·') && r.textContent.includes('false → true'))",
         latest.id,
       ),
     "terminal trace delivered to open viewer",
@@ -533,7 +533,7 @@ try {
   await js("document.querySelector('.traces .back-link').click()");
   await until(
     () => js("return document.querySelector('.editor')?.checkVisibility()"),
-    "return from run history",
+    "return from traces",
   );
   await editRule(
     `const c=f.querySelector('.conditions');await change(field('Schedule',c),'at');await change(field('Time',c),'18:00','input');for(const day of ['Mon','Thu','Fri','Sat','Sun'])await click(button(day,c));
@@ -570,22 +570,22 @@ try {
   await until(
     () =>
       js(
-        "const list=document.querySelector('.traces ul');return list && !list.textContent.includes('Loading') && !list.textContent.includes('Run #'+arguments[0]+' ·')",
+        "const list=document.querySelector('.traces ul');return list && !list.textContent.includes('Loading') && !list.textContent.includes('Trace #'+arguments[0]+' ·')",
         latest.id,
       ),
     "another rule excludes fixture trace",
   );
   await navigate("automation");
   await js(
-    "document.querySelector('.view-actions a[href=\"#automation/history\"]').click()",
+    "document.querySelector('.view-actions a[href=\"#automation/traces\"]').click()",
   );
   await until(
     () =>
       js(
-        "return document.querySelector('.traces ul')?.textContent.includes('Run #'+arguments[0]+' ·')",
+        "return document.querySelector('.traces ul')?.textContent.includes('Trace #'+arguments[0]+' ·')",
         latest.id,
       ),
-    "global history includes fixture trace",
+    "global traces include fixture trace",
   );
   console.log(
     "PASS: cross-tab metadata, live automation, device activity and filtered terminal traces",
@@ -611,7 +611,7 @@ try {
     (await mcp.read("fabric://devices/state")).devices[light]?.endpoints[1]
       ?.clusters.on_off.properties.on.value !== initialPower
   ) {
-    await mcp.call("device.action", {
+    await mcp.call("device.invoke", {
       device_id: light,
       endpoint_id: 1,
       cluster: "on_off",

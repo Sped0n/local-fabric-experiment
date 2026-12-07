@@ -6,17 +6,17 @@ const { FABRIC_URL: url, FABRIC_TOKEN: token } = process.env;
 if (!url || !token) {
   throw Error("Set FABRIC_URL and FABRIC_TOKEN (current serial bearer token)");
 }
-const mcp = createClient(token, url);
+const mcp = createClient(token, url + "/mcp");
 async function api(path, body, ok = true) {
-  if (path === "/action") {
+  if (path === "/invoke") {
     if (!ok) {
       await assert.rejects(
-        mcp.call("device.action", body),
+        mcp.call("device.invoke", body),
         /ESP_ERR_INVALID_ARG/,
       );
       return;
     }
-    return mcp.call("device.action", body);
+    return mcp.call("device.invoke", body);
   }
   if (path.startsWith("/devices/")) {
     return JSON.parse(
@@ -97,7 +97,7 @@ async function act(key, name, args, verify, invalid = false) {
   const { device_id, endpoint_id, cluster, c } = clusters.get(key);
   assert(c.actions[name], `${key}.${name} not advertised`);
   await api(
-    "/action",
+    "/invoke",
     { device_id, endpoint_id, cluster, action: name, arguments: args },
     !invalid,
   );
@@ -134,7 +134,7 @@ await act(
   (p) => p.percent.value === 55,
 );
 const lamp = clusters.get("color_control");
-await api("/action", {
+await api("/invoke", {
   device_id: lamp.device_id,
   endpoint_id: lamp.endpoint_id,
   cluster: "on_off",

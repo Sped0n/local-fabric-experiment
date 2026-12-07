@@ -28,8 +28,8 @@ const blankRule = () => ({
 export function RuleEditor(p) {
   const props = createMemo(propertyOptions);
   const target = () => p.route.split("/")[1] ?? "";
-  const history = () =>
-    target() !== "new" && p.route.split("/")[2] === "history";
+  const traces = () =>
+    target() !== "new" && p.route.split("/")[2] === "traces";
   const editorKey = () =>
     target() === "new" ? p.route.split("/").slice(1).join("/") : target();
   return (
@@ -48,8 +48,8 @@ export function RuleEditor(p) {
                 </p>
               </div>
               <div class="view-actions">
-                <a class="action-link" href="#automation/history">
-                  Run history
+                <a class="action-link" href="#automation/traces">
+                  Traces
                 </a>
                 <Show
                   when={rules().length < 32}
@@ -95,7 +95,7 @@ export function RuleEditor(p) {
       >
         {(key) => {
           const [id, device] = key.split("/");
-          if (id === "history") {
+          if (id === "traces") {
             return <Traces visible={p.visible} />;
           }
           const existing = () =>
@@ -109,10 +109,10 @@ export function RuleEditor(p) {
                 </p>
               }
             >
-              <div hidden={history()}>
+              <div hidden={traces()}>
                 <Editor id={id} initialDevice={Number(device) || undefined} />
               </div>
-              <Show when={history()}>
+              <Show when={traces()}>
                 <Traces
                   visible={p.visible}
                   ruleId={Number(id)}
@@ -438,8 +438,8 @@ function Editor(p) {
               </select>
             </label>
             <Show when={existing()}>
-              <a class="action-link" href={"#automation/" + p.id + "/history"}>
-                Run history
+              <a class="action-link" href={"#automation/" + p.id + "/traces"}>
+                Traces
               </a>
               <button
                 type="button"

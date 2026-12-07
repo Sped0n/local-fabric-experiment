@@ -45,9 +45,9 @@ esp_err_t fabric_automation_rule_remove(fabric_automation_handle_t automation, f
 esp_err_t fabric_automation_rule_list(fabric_automation_handle_t automation, char **owned_json);
 // Immutable hook catalog: names, descriptions and arguments.
 esp_err_t fabric_automation_hook_list(fabric_automation_handle_t automation, char **owned_json);
-// Index and detail of retained finished runs.
-esp_err_t fabric_automation_run_list(fabric_automation_handle_t automation, char **out_json);
-esp_err_t fabric_automation_run_read(fabric_automation_handle_t automation, uint32_t run_id, char **owned_json);
+// Index and detail of retained traces.
+esp_err_t fabric_automation_trace_list(fabric_automation_handle_t automation, char **out_json);
+esp_err_t fabric_automation_trace_read(fabric_automation_handle_t automation, uint32_t trace_id, char **owned_json);
 // Read the cached weather resource (no network I/O). Caller frees the JSON.
 esp_err_t fabric_automation_weather_read(fabric_automation_handle_t automation, char **owned_json);
 typedef struct {
@@ -57,7 +57,7 @@ typedef struct {
 // Pass NULL to clear the saved location.
 esp_err_t fabric_automation_weather_location_set(fabric_automation_handle_t automation,
                                                  const fabric_automation_weather_location_t *location);
-typedef enum { FABRIC_AUTOMATION_RULES, FABRIC_AUTOMATION_RUNS, FABRIC_AUTOMATION_WEATHER } fabric_automation_view_t;
+typedef enum { FABRIC_AUTOMATION_RULES, FABRIC_AUTOMATION_TRACES, FABRIC_AUTOMATION_WEATHER } fabric_automation_view_t;
 /** Optional nonblocking invalidation callback, installed by the configuration owner. */
 typedef void (*fabric_automation_listener_cb_t)(void *user_ctx, fabric_automation_view_t view);
 void fabric_automation_listener_set(fabric_automation_handle_t automation, fabric_automation_listener_cb_t notify,

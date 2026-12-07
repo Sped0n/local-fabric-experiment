@@ -140,7 +140,7 @@ static void check_tool_reply(esp_http_client_handle_t client, fabric_handle_t ma
 static SemaphoreHandle_t finished;
 static void changed(void *ctx, fabric_automation_view_t view)
 {
-    if (view == FABRIC_AUTOMATION_RUNS) {
+    if (view == FABRIC_AUTOMATION_TRACES) {
         xSemaphoreGive(finished);
     }
 }
@@ -180,7 +180,7 @@ static void measure_rule(fabric_handle_t manager, fabric_automation_handle_t aut
              (requested - start_bytes) / 8, peak);
     measured_task = NULL;
     char *json = NULL;
-    ESP_ERROR_CHECK(fabric_automation_run_list(automation, &json));
+    ESP_ERROR_CHECK(fabric_automation_trace_list(automation, &json));
     cJSON *history = cJSON_Parse(json);
     fabric_json_free(json);
     const cJSON *rows = cJSON_GetObjectItem(history, "finished");
@@ -203,7 +203,7 @@ void mcp_heap_profile(fabric_handle_t manager, fabric_automation_handle_t automa
     measured_task = xTaskGetHandle("httpd");
     assert(measured_task);
     esp_http_client_config_t config = {
-        .url = "http://127.0.0.1/mcp", .method = HTTP_METHOD_POST, .timeout_ms = 3000, .event_handler = received};
+        .url = "http://127.0.0.1/ui/mcp", .method = HTTP_METHOD_POST, .timeout_ms = 3000, .event_handler = received};
     esp_http_client_handle_t client = esp_http_client_init(&config);
     assert(client);
     char auth[FABRIC_HTTP_AUTHORIZATION_SIZE];
@@ -215,7 +215,7 @@ void mcp_heap_profile(fabric_handle_t manager, fabric_automation_handle_t automa
     char property[120];
     snprintf(property, sizeof(property),
              "fabric://devices/%" PRIu32 "/endpoints/1/clusters/thermostat/properties/local_temperature_c", device);
-    const char *uris[] = {"fabric://devices/metadata", "fabric://devices/state", property, "fabric://activity",
+    const char *uris[] = {"fabric://devices/metadata", "fabric://devices/state", property, "fabric://devices/activity",
                           "fabric://automation/rules"};
     for (uint32_t i = 0; i < sizeof(uris) / sizeof(*uris); i++) {
         measure(client, uris[i]);

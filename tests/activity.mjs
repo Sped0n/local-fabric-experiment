@@ -5,10 +5,10 @@ import { writeFile } from "node:fs/promises";
 import { createClient } from "../components/http_server/web/mcp.js";
 const { FABRIC_URL: url, FABRIC_TOKEN: token, FABRIC_PIPE: pipe } = process.env;
 assert(url && token && pipe, "set FABRIC_URL, FABRIC_TOKEN, FABRIC_PIPE");
-const c = createClient(token, url),
-  index = () => c.read("fabric://automation/runs"),
+const c = createClient(token, url + "/ui/mcp"),
+  index = () => c.read("fabric://automation/traces"),
   rules = () => c.read("fabric://automation/rules"),
-  detail = (id) => c.read(`fabric://automation/runs/${id}`),
+  detail = (id) => c.read(`fabric://automation/traces/${id}`),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const client = ruleClient(c);
 let id;

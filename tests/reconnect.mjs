@@ -31,7 +31,7 @@ assert(
       (await realpath(join(mount.Source, "actions"))),
   "wrong fixture FIFO",
 );
-const c = createClient(FABRIC_TOKEN, FABRIC_URL);
+const c = createClient(FABRIC_TOKEN, FABRIC_URL + "/ui/mcp");
 const devices = async () => (await c.read("fabric://devices/state")).devices;
 const before = await devices();
 const contact = Object.keys(before).find(
@@ -43,7 +43,7 @@ assert(contact && before[contact].online);
 const original = state(before);
 assert.equal(typeof original, "boolean");
 const contactRows = async () =>
-  (await c.read("fabric://activity")).filter(
+  (await c.read("fabric://devices/activity")).filter(
     (r) =>
       r.device === Number(contact) &&
       r.endpoint === 2 &&

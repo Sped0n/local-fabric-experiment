@@ -89,7 +89,7 @@ esp_err_t http_submit_control(const char *route, const cJSON *obj)
     if (!strcmp(route, "/cancel")) {
         return fabric_matter_commissioning_cancel(fabric);
     }
-    operation_t *op = strcmp(route, "/action") == 0 ? &control : &membership;
+    operation_t *op = strcmp(route, "/invoke") == 0 ? &control : &membership;
     portENTER_CRITICAL(&lock);
     bool busy = op->phase == PENDING;
     if (!busy) {

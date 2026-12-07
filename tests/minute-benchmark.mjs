@@ -7,7 +7,7 @@ const { FABRIC_URL: url, FABRIC_TOKEN: token } = process.env;
 if (!url || !token) {
   throw Error("Set FABRIC_URL and FABRIC_TOKEN");
 }
-const m = createClient(token, url),
+const m = createClient(token, url + "/ui/mcp"),
   rows = () => m.read("fabric://automation/rules"),
   wait = (ms) => new Promise((r) => setTimeout(r, ms)),
   prefix = "minute-bench-";
@@ -62,7 +62,7 @@ const phase = async (count, samples) => {
   const until = Date.now() + (samples + 1) * 65000;
   while (seen < samples && Date.now() < until) {
     await wait(1300);
-    const { finished } = await m.read("fabric://automation/runs");
+    const { finished } = await m.read("fabric://automation/traces");
     const rs = finished.filter((r) => ids.includes(r.rule_id));
     if (
       new Set(rs.map((r) => r.rule_id)).size !== count ||

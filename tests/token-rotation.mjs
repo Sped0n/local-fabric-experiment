@@ -26,7 +26,7 @@ assert.equal(
 );
 assert.equal((await rotate(headers, "unexpected")).status, 400);
 const timeout = AbortSignal.timeout(6000),
-  watch = createClient(token, url).watch(["fabric://status"], timeout);
+  watch = createClient(token, url + "/ui/mcp").watch(["fabric://status"], timeout);
 try {
   assert((await watch.next()).value.initial);
   const reply = await rotate(headers);
@@ -49,7 +49,7 @@ try {
     401,
   );
   assert.equal(
-    (await createClient(replacement, url).rpc("ping", {})).resultType,
+    (await createClient(replacement, url + "/mcp").rpc("ping", {})).resultType,
     "complete",
   );
 } finally {

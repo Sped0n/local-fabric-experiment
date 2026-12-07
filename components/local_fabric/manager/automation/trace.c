@@ -8,7 +8,7 @@ void automation_trace_append(automation_trace_ring_t *h, const automation_trace_
                              uint32_t rule_id, const char *title, const char *outcome, const char *reason)
 {
     automation_trace_record_t *r =
-        &h->finished[ring_append_index(&h->ring, CONFIG_FABRIC_AUTOMATION_RUN_HISTORY_CAPACITY)];
+        &h->finished[ring_append_index(&h->ring, CONFIG_FABRIC_AUTOMATION_TRACE_CAPACITY)];
     r->id = start->id;
     r->wall_ms = start->wall_ms;
     memcpy(r->trigger, start->trigger, sizeof(r->trigger));
@@ -49,12 +49,12 @@ esp_err_t automation_trace_json(const automation_trace_ring_t *h, uint32_t id, c
     if (!id) {
         fabric_json_begin(&json, 48 + 192 * h->ring.count);
         fabric_json_raw(&json, "{\"capacity\":");
-        fabric_json_number(&json, CONFIG_FABRIC_AUTOMATION_RUN_HISTORY_CAPACITY);
+        fabric_json_number(&json, CONFIG_FABRIC_AUTOMATION_TRACE_CAPACITY);
         fabric_json_raw(&json, ",\"finished\":[");
     }
     for (uint32_t i = 0; i < h->ring.count; ++i) {
         const automation_trace_record_t *r =
-            &h->finished[ring_newest_index(&h->ring, CONFIG_FABRIC_AUTOMATION_RUN_HISTORY_CAPACITY, i)];
+            &h->finished[ring_newest_index(&h->ring, CONFIG_FABRIC_AUTOMATION_TRACE_CAPACITY, i)];
         if (id) {
             if (r->id != id) {
                 continue;

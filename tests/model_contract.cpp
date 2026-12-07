@@ -311,10 +311,10 @@ void test_inflight_edit(fabric_runtime *manager, fabric_automation_handle_t auto
     };
     const auto observed = [&](const char *needle) {
         for (int32_t i = 0; i < 100; ++i) {
-            char *runs = nullptr;
-            ESP_ERROR_CHECK(fabric_automation_run_list(automation, &runs));
-            bool found = strstr(runs, needle);
-            fabric_json_free(runs);
+            char *traces = nullptr;
+            ESP_ERROR_CHECK(fabric_automation_trace_list(automation, &traces));
+            bool found = strstr(traces, needle);
+            fabric_json_free(traces);
             if (found) {
                 return true;
             }
@@ -708,7 +708,7 @@ extern "C" void app_main()
     check(1080, false); // Second condition blocks this crossing.
     auto expect_terminal = [&](const char *outcome, const char *why) {
         char *json = nullptr;
-        ESP_ERROR_CHECK(fabric_automation_run_list(automation, &json));
+        ESP_ERROR_CHECK(fabric_automation_trace_list(automation, &json));
         cJSON *index = cJSON_Parse(json);
         fabric_json_free(json);
         const cJSON *run = cJSON_GetArrayItem(cJSON_GetObjectItem(index, "finished"), 0);
@@ -733,7 +733,7 @@ extern "C" void app_main()
     vTaskDelay(pdMS_TO_TICKS(200));
     check(1060, false); // Failing after requesting an action must not submit even the first action.
     char *state = nullptr;
-    ESP_ERROR_CHECK(fabric_automation_run_list(automation, &state));
+    ESP_ERROR_CHECK(fabric_automation_trace_list(automation, &state));
     assert(strstr(state, "at most eight"));
     fabric_json_free(state);
     snprintf(
@@ -764,7 +764,7 @@ extern "C" void app_main()
     vTaskDelay(pdMS_TO_TICKS(50));
     check(1065, false);
     expect_terminal("failed", "Step 1: try_record: ESP_ERR_TIMEOUT");
-    ESP_ERROR_CHECK(fabric_automation_run_list(automation, &state));
+    ESP_ERROR_CHECK(fabric_automation_trace_list(automation, &state));
     assert(strstr(state, "ESP_ERR_TIMEOUT"));
     fabric_json_free(state);
     check(1066, true);
@@ -790,7 +790,7 @@ extern "C" void app_main()
     ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     vTaskDelay(pdMS_TO_TICKS(200));
     check(1070, false);
-    ESP_ERROR_CHECK(fabric_automation_run_list(automation, &state));
+    ESP_ERROR_CHECK(fabric_automation_trace_list(automation, &state));
     assert(strstr(state, "\"reason\":\"unsynced\""));
     fabric_json_free(state);
     ESP_ERROR_CHECK(esp_event_post(NETIF_SNTP_EVENT, NETIF_SNTP_TIME_SYNC, nullptr, 0, portMAX_DELAY));
@@ -866,7 +866,7 @@ extern "C" void app_main()
     fabric_automation_listener_set(
         automation,
         [](void *, fabric_automation_view_t view) {
-            if (view == FABRIC_AUTOMATION_RUNS) {
+            if (view == FABRIC_AUTOMATION_TRACES) {
                 xSemaphoreGive(notifications);
             }
         },
@@ -874,12 +874,12 @@ extern "C" void app_main()
     check(902, false);
     assert(!uxSemaphoreGetCount(notifications)); // The delay started, but no run has finished.
     char *json = nullptr;
-    ESP_ERROR_CHECK(fabric_automation_run_list(automation, &json));
+    ESP_ERROR_CHECK(fabric_automation_trace_list(automation, &json));
     cJSON *index = cJSON_Parse(json);
     fabric_json_free(json);
-    const cJSON *last_run = cJSON_GetArrayItem(cJSON_GetObjectItem(index, "finished"), 0);
-    assert(strstr(cJSON_GetObjectItem(last_run, "trigger")->valuestring, "2 inputs changed"));
-    uint32_t sleeping = cJSON_GetObjectItem(last_run, "id")->valueint + 1;
+    const cJSON *last_trace = cJSON_GetArrayItem(cJSON_GetObjectItem(index, "finished"), 0);
+    assert(strstr(cJSON_GetObjectItem(last_trace, "trigger")->valuestring, "2 inputs changed"));
+    uint32_t sleeping = cJSON_GetObjectItem(last_trace, "id")->valueint + 1;
     cJSON_Delete(index);
     snprintf(
         body, sizeof(body),
@@ -887,13 +887,13 @@ extern "C" void app_main()
         static_cast<uintmax_t>(id));
     ESP_ERROR_CHECK(write_rule(automation, 1, body, why, sizeof(why)));
     vTaskDelay(pdMS_TO_TICKS(60));
-    constexpr int32_t capacity = CONFIG_FABRIC_AUTOMATION_RUN_HISTORY_CAPACITY;
+    constexpr int32_t capacity = CONFIG_FABRIC_AUTOMATION_TRACE_CAPACITY;
     for (int32_t i = 0; i < capacity + 2; i++) {
         check(930 + i, true);
         // The hook signals acceptance before the evaluation worker publishes its finished trace.
         assert(xSemaphoreTake(notifications, pdMS_TO_TICKS(500)) == pdTRUE);
     }
-    ESP_ERROR_CHECK(fabric_automation_run_list(automation, &json));
+    ESP_ERROR_CHECK(fabric_automation_trace_list(automation, &json));
     index = cJSON_Parse(json);
     fabric_json_free(json);
     auto finished = cJSON_GetObjectItem(index, "finished");
@@ -904,11 +904,11 @@ extern "C" void app_main()
     assert(cJSON_GetObjectItem(cJSON_GetArrayItem(finished, 0), "id")->valueint == sleeping + capacity + 2);
     assert(cJSON_GetObjectItem(cJSON_GetArrayItem(finished, capacity - 1), "id")->valueint == sleeping + 3);
     cJSON_Delete(index);
-    assert(fabric_automation_run_read(automation, sleeping + 1, &json) == ESP_ERR_NOT_FOUND);
-    assert(fabric_automation_run_read(automation, sleeping, &json) == ESP_ERR_NOT_FOUND);
+    assert(fabric_automation_trace_read(automation, sleeping + 1, &json) == ESP_ERR_NOT_FOUND);
+    assert(fabric_automation_trace_read(automation, sleeping, &json) == ESP_ERR_NOT_FOUND);
     near_boundary(friday.tv_sec + 86400); // A wall-clock jump must not stretch an active run.
     ESP_ERROR_CHECK(write_rule(automation, 2, nullptr, why, sizeof(why)));
-    ESP_ERROR_CHECK(fabric_automation_run_read(automation, sleeping, &json));
+    ESP_ERROR_CHECK(fabric_automation_trace_read(automation, sleeping, &json));
     assert(strstr(json, "cancelled"));
     cJSON *cancelled = cJSON_Parse(json);
     const double started_at = cJSON_GetNumberValue(cJSON_GetObjectItem(cancelled, "time"));
@@ -917,7 +917,7 @@ extern "C" void app_main()
     assert(duration > 0 && duration < 60000);
     cJSON_Delete(cancelled);
     fabric_json_free(json);
-    ESP_ERROR_CHECK(fabric_automation_run_list(automation, &json));
+    ESP_ERROR_CHECK(fabric_automation_trace_list(automation, &json));
     index = cJSON_Parse(json);
     fabric_json_free(json);
     assert(xSemaphoreTake(notifications, 0) == pdTRUE && !uxSemaphoreGetCount(notifications));
@@ -927,7 +927,7 @@ extern "C" void app_main()
     cJSON_Delete(index);
     fabric_automation_deinit(automation);
     ESP_ERROR_CHECK(fabric_automation_init(&manager, hooks, 2, &automation));
-    ESP_ERROR_CHECK(fabric_automation_run_list(automation, &json));
+    ESP_ERROR_CHECK(fabric_automation_trace_list(automation, &json));
     index = cJSON_Parse(json);
     fabric_json_free(json);
     assert(!cJSON_GetArraySize(cJSON_GetObjectItem(index, "finished")));

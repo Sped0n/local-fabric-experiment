@@ -29,7 +29,7 @@ const [devices, setDevices] = createStore([]),
 const resources = {
   "fabric://status": setStatus,
   "fabric://matter/nodes": setMatterNodes,
-  "fabric://weather": setWeather,
+  "fabric://automation/weather": setWeather,
   "fabric://devices/metadata": ({ devices }) =>
     setDevices(
       reconcile(
@@ -41,7 +41,7 @@ const resources = {
       ),
     ),
   "fabric://devices/state": (s) => setDeviceState(reconcile(s.devices)),
-  "fabric://activity": setDeviceActivity,
+  "fabric://devices/activity": setDeviceActivity,
   "fabric://automation/hooks": setHooks,
   "fabric://automation/rules": setRules,
 };
@@ -105,7 +105,7 @@ function connect() {
       return;
     }
     const abort = new AbortController();
-    const client = createClient(secret);
+    const client = createClient(secret, "/ui/mcp");
     mcp = client;
 
     const signal = abort.signal;

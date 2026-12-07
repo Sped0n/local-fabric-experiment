@@ -11,16 +11,20 @@ extern const char rule_schema[] asm("_binary_rule_definition_json_start");
 const char *const mcp_resource_uris[MCP_RESOURCE_COUNT] = {[MCP_STATUS] = "fabric://status",
                                                            [MCP_METADATA] = "fabric://devices/metadata",
                                                            [MCP_STATE] = "fabric://devices/state",
-                                                           [MCP_ACTIVITY] = "fabric://activity",
-                                                           [MCP_WEATHER] = "fabric://weather",
+                                                           [MCP_DEVICE_ACTIVITY] = "fabric://devices/activity",
+                                                           [MCP_AUTOMATION_WEATHER] = "fabric://automation/weather",
                                                            [MCP_RULES] = "fabric://automation/rules",
                                                            [MCP_HOOKS] = "fabric://automation/hooks",
                                                            [MCP_NODES] = "fabric://matter/nodes",
-                                                           [MCP_RUNS] = "fabric://automation/runs"};
-int32_t mcp_resource_index(const char *uri)
+                                                           [MCP_TRACES] = "fabric://automation/traces"};
+static bool resource_available(int32_t index, bool web_ui)
 {
-    for (int32_t i = 0; uri && i < (automation ? MCP_RESOURCE_COUNT : MCP_WEATHER); i++) {
-        if (!strcmp(uri, mcp_resource_uris[i])) {
+    return (automation || index < MCP_AUTOMATION_WEATHER) && (web_ui || (index != MCP_STATUS && index != MCP_STATE));
+}
+int32_t mcp_resource_index(const char *uri, bool web_ui)
+{
+    for (int32_t i = 0; uri && i < MCP_RESOURCE_COUNT; i++) {
+        if (resource_available(i, web_ui) && !strcmp(uri, mcp_resource_uris[i])) {
             return i;
         }
     }
@@ -91,38 +95,43 @@ typedef struct {
 typedef struct {
     const char *name, *description, *route;
     arg_t args[6];
-    bool rule;
+    uint8_t flags;
 } tool_t;
+enum { NEEDS_AUTOMATION = 1, UI_ONLY = 2 };
+static bool tool_available(const tool_t *tool, bool web_ui)
+{
+    return (!(tool->flags & NEEDS_AUTOMATION) || automation) && (!(tool->flags & UI_ONLY) || web_ui);
+}
 static const tool_t tools[] = {
-    {"weather.clear_location", "Stop polling and forget the weather location", NULL, {{0}}, true},
+    {"weather.clear_location", "Stop polling and forget the weather location", NULL, {{0}}, NEEDS_AUTOMATION | UI_ONLY},
     {"weather.set_location",
      "Set the outdoor weather location",
      NULL,
      {{"name", "string"}, {"latitude", "number"}, {"longitude", "number"}},
-     true},
-    {"device.get", "Read a logical device and its capabilities", NULL, {{"device_id", "integer"}}},
+     NEEDS_AUTOMATION | UI_ONLY},
+    {"device.get", "Find IDs in fabric://devices/metadata. Read one device by ID for state, endpoints and advertised actions.", NULL, {{"device_id", "integer"}}},
     {"device.set_identity",
      "Set the device name and room without changing its stable ID; empty room clears it",
      NULL,
-     {{"device_id", "integer"}, {"name", "string"}, {"room", "string"}}},
-    {"device.action",
+     {{"device_id", "integer"}, {"name", "string"}, {"room", "string"}}, UI_ONLY},
+    {"device.invoke",
      "Submit an advertised action; observe reports for the outcome",
-     "/action",
+     "/invoke",
      {{"device_id", "integer"},
       {"endpoint_id", "integer"},
       {"cluster", "string"},
       {"action", "string"},
       {"arguments", "object"}}},
-    {"matter.node.remove", "Unpair a Matter node and remove all its devices", "/remove", {{"matter_node_id", "string"}}},
-    {"commission.start", "Start on-network commissioning", "/commission", {{"code", "string"}}},
-    {"commission.cancel", "Cancel active commissioning", "/cancel", {{0}}},
-    {"rule.create", "Create a rule and return its ID and revision", NULL, {{"definition", "object"}}, true},
+    {"matter.node.remove", "Unpair a Matter node and remove all its devices", "/remove", {{"matter_node_id", "string"}}, UI_ONLY},
+    {"commission.start", "Start on-network commissioning", "/commission", {{"code", "string"}}, UI_ONLY},
+    {"commission.cancel", "Cancel active commissioning", "/cancel", {{0}}, UI_ONLY},
+    {"rule.create", "Create a rule and return its ID and revision", NULL, {{"definition", "object"}}, NEEDS_AUTOMATION},
     {"rule.update",
      "Replace the specified revision",
      NULL,
      {{"rule_id", "integer"}, {"revision", "integer"}, {"definition", "object"}},
-     true},
-    {"rule.remove", "Remove the specified revision", NULL, {{"rule_id", "integer"}, {"revision", "integer"}}, true}};
+     NEEDS_AUTOMATION},
+    {"rule.remove", "Remove the specified revision", NULL, {{"rule_id", "integer"}, {"revision", "integer"}}, NEEDS_AUTOMATION}};
 static bool describe(cJSON *list, const tool_t *tool)
 {
     cJSON *obj = cJSON_CreateObject();
@@ -165,19 +174,22 @@ static bool describe(cJSON *list, const tool_t *tool)
     }
     return true;
 }
-static esp_err_t list_items(httpd_req_t *r, const char *id, bool list_tools)
+static esp_err_t list_items(httpd_req_t *r, const char *id, bool list_tools, bool web_ui)
 {
     cJSON *root = cJSON_Parse("{\"resultType\":\"complete\"," MCP_CACHE "}"),
           *list = cJSON_AddArrayToObject(root, list_tools ? "tools" : "resources");
     bool ok = list != NULL;
     if (list_tools) {
         for (size_t i = 0; ok && i < sizeof(tools) / sizeof(*tools); i++) {
-            if (automation || !tools[i].rule) {
+            if (tool_available(&tools[i], web_ui)) {
                 ok = describe(list, &tools[i]);
             }
         }
     } else {
-        for (int32_t i = 0; ok && i < (automation ? MCP_RESOURCE_COUNT : MCP_WEATHER); i++) {
+        for (int32_t i = 0; ok && i < MCP_RESOURCE_COUNT; i++) {
+            if (!resource_available(i, web_ui)) {
+                continue;
+            }
             cJSON *obj = cJSON_CreateObject();
             ok = cJSON_AddItemToArray(list, obj) && cJSON_AddStringToObject(obj, "uri", mcp_resource_uris[i]) &&
                 cJSON_AddStringToObject(obj, "name", mcp_resource_uris[i] + 9) &&
@@ -190,24 +202,26 @@ static esp_err_t list_items(httpd_req_t *r, const char *id, bool list_tools)
     cJSON_free(out);
     return err;
 }
-static esp_err_t read_resource(httpd_req_t *r, const char *id, const char *uri)
+static esp_err_t read_resource(httpd_req_t *r, const char *id, const char *uri, bool web_ui)
 {
-    int32_t index = mcp_resource_index(uri);
+    int32_t index = mcp_resource_index(uri, web_ui);
     char *json = NULL;
 #if CONFIG_FABRIC_AUTOMATION
-    const char run_prefix[] = "fabric://automation/runs/";
-    if (automation && uri && !strncmp(uri, run_prefix, sizeof(run_prefix) - 1)) {
-        const char *cursor = uri + sizeof(run_prefix) - 1;
-        uint32_t run = 0;
-        if (!uri_id(&cursor, UINT32_MAX, &run) || *cursor || !run) {
-            return mcp_error(r, id, -32002, "Unknown run");
+    const char trace_prefix[] = "fabric://automation/traces/";
+    if (automation && uri && !strncmp(uri, trace_prefix, sizeof(trace_prefix) - 1)) {
+        const char *cursor = uri + sizeof(trace_prefix) - 1;
+        uint32_t trace_id = 0;
+        if (!uri_id(&cursor, UINT32_MAX, &trace_id) || *cursor || !trace_id) {
+            return mcp_error(r, id, -32002, "Unknown trace");
         }
-        esp_err_t err = fabric_automation_run_read(automation, run, &json);
+        esp_err_t err = fabric_automation_trace_read(automation, trace_id, &json);
         if (err == ESP_ERR_NOT_FOUND) {
-            return mcp_error(r, id, -32002, "Run no longer available");
+            char message[112];
+            snprintf(message, sizeof(message), "Trace %" PRIu32 " is not available. Read fabric://automation/traces for retained IDs.", trace_id);
+            return mcp_error(r, id, -32002, message);
         }
         if (err != ESP_OK) {
-            return mcp_error(r, id, -32603, "Cannot read run");
+            return mcp_error(r, id, -32603, "Cannot read trace");
         }
     }
 #endif
@@ -227,7 +241,7 @@ static esp_err_t read_resource(httpd_req_t *r, const char *id, const char *uri)
         cJSON_Delete(prop);
     }
 #if CONFIG_FABRIC_AUTOMATION
-    if (index == MCP_WEATHER) {
+    if (index == MCP_AUTOMATION_WEATHER) {
         fabric_automation_weather_read(automation, &json);
     }
 #endif
@@ -237,7 +251,7 @@ static esp_err_t read_resource(httpd_req_t *r, const char *id, const char *uri)
     if (index == MCP_NODES) {
         fabric_matter_node_list(fabric, &json);
     }
-    if (index == MCP_ACTIVITY) {
+    if (index == MCP_DEVICE_ACTIVITY) {
         fabric_device_activity_list(fabric, &json);
     }
     if (index == MCP_METADATA || index == MCP_STATE) {
@@ -250,8 +264,8 @@ static esp_err_t read_resource(httpd_req_t *r, const char *id, const char *uri)
     if (index == MCP_HOOKS) {
         fabric_automation_hook_list(automation, &json);
     }
-    if (index == MCP_RUNS) {
-        fabric_automation_run_list(automation, &json);
+    if (index == MCP_TRACES) {
+        fabric_automation_trace_list(automation, &json);
     }
 #endif
     if (!json) {
@@ -295,11 +309,11 @@ static bool valid_args(const tool_t *tool, const cJSON *args)
     }
     return count == cJSON_GetArraySize(args);
 }
-static esp_err_t call_tool(httpd_req_t *r, const char *id, const char *name, const cJSON *args)
+static esp_err_t call_tool(httpd_req_t *r, const char *id, const char *name, const cJSON *args, bool web_ui)
 {
     const tool_t *tool = NULL;
     for (size_t i = 0; i < sizeof(tools) / sizeof(*tools); i++) {
-        if ((automation || !tools[i].rule) && !strcmp(name, tools[i].name)) {
+        if (tool_available(&tools[i], web_ui) && !strcmp(name, tools[i].name)) {
             tool = &tools[i];
             break;
         }
@@ -311,7 +325,7 @@ static esp_err_t call_tool(httpd_req_t *r, const char *id, const char *name, con
         return mcp_error(r, id, -32602, "Invalid tool arguments");
     }
     esp_err_t err = ESP_ERR_INVALID_ARG;
-    char *json = NULL, diagnostic[128] = {0};
+    char *json = NULL, diagnostic[160] = {0};
     if (tool->route) {
         err = http_submit_control(tool->route, args);
     }
@@ -335,8 +349,11 @@ static esp_err_t call_tool(httpd_req_t *r, const char *id, const char *name, con
             cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(args, "name")),
             cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(args, "room")));
     } else if (!strcmp(name, "device.get")) {
-        err = fabric_device_read(fabric, (uint32_t)cJSON_GetObjectItemCaseSensitive(args, "device_id")->valuedouble,
-                                 &json);
+        uint32_t device_id = (uint32_t)cJSON_GetObjectItemCaseSensitive(args, "device_id")->valuedouble;
+        err = fabric_device_read(fabric, device_id, &json);
+        if (err == ESP_ERR_NOT_FOUND) {
+            snprintf(diagnostic, sizeof(diagnostic), "Device %" PRIu32 " not found. Read fabric://devices/metadata for IDs, then call device.get for its state, endpoints and actions.", device_id);
+        }
     }
 #if CONFIG_FABRIC_AUTOMATION
     else {
@@ -368,7 +385,7 @@ static esp_err_t call_tool(httpd_req_t *r, const char *id, const char *name, con
     }
 #endif
     const char *message = err == ESP_OK ? (json                                                       ? json
-                                               : (tool->rule || !strcmp(name, "device.set_identity")) ? "committed"
+                                               : ((tool->flags & NEEDS_AUTOMATION) || !strcmp(name, "device.set_identity")) ? "committed"
                                                                                                       : "accepted")
         : diagnostic[0]                 ? diagnostic
                                         : esp_err_to_name(err);
@@ -381,7 +398,7 @@ static esp_err_t call_tool(httpd_req_t *r, const char *id, const char *name, con
     fabric_json_free(json);
     return mcp_send_reply(r, reply);
 }
-esp_err_t mcp_catalog_request(httpd_req_t *r, const char *id, const char *method, const cJSON *params)
+esp_err_t mcp_catalog_request(httpd_req_t *r, const char *id, const char *method, const cJSON *params, bool web_ui)
 {
     if (!strcmp(method, "server/discover")) {
         return mcp_result(
@@ -401,19 +418,19 @@ esp_err_t mcp_catalog_request(httpd_req_t *r, const char *id, const char *method
         snprintf(body, sizeof(body), "{\"resultType\":\"complete\"," MCP_CACHE ",\"resourceTemplates\":[%s%s]}", prop,
                  automation
                      ? ",{\"name\":\"automation "
-                       "run\",\"uriTemplate\":\"fabric://automation/runs/{id}\",\"mimeType\":\"application/json\"}"
+                       "trace\",\"uriTemplate\":\"fabric://automation/traces/{id}\",\"mimeType\":\"application/json\"}"
                      : "");
         return mcp_result(r, id, body);
     }
     if (!strcmp(method, "tools/list") || !strcmp(method, "resources/list")) {
-        return list_items(r, id, !strcmp(method, "tools/list"));
+        return list_items(r, id, !strcmp(method, "tools/list"), web_ui);
     }
     if (!strcmp(method, "resources/read")) {
-        return read_resource(r, id, cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(params, "uri")));
+        return read_resource(r, id, cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(params, "uri")), web_ui);
     }
     if (!strcmp(method, "tools/call")) {
         return call_tool(r, id, cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(params, "name")),
-                         cJSON_GetObjectItemCaseSensitive(params, "arguments"));
+                         cJSON_GetObjectItemCaseSensitive(params, "arguments"), web_ui);
     }
     return mcp_error(r, id, -32601, "Method not found");
 }

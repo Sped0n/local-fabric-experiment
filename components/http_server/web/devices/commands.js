@@ -11,7 +11,7 @@ export function deviceCommands(id) {
     setSending(true);
     setError("");
     try {
-      await mcp.call("device.action", {
+      await mcp.call("device.invoke", {
         device_id: id,
         endpoint_id: Number(ep),
         cluster,

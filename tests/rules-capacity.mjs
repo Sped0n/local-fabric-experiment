@@ -7,7 +7,7 @@ const phase = process.argv[2];
 if (!url || !token || !pipe || !["fill", "restore", "clean"].includes(phase)) {
   throw Error("Set FABRIC_URL/TOKEN/PIPE; choose fill, restore or clean");
 }
-const c = createClient(token, url),
+const c = createClient(token, url + "/ui/mcp"),
   rules = () => c.read("fabric://automation/rules"),
   pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const prefix = "slots32-e2e-";
@@ -92,7 +92,7 @@ async function main() {
     }) + "\n",
   );
   for (let i = 0; ; i++) {
-    const { finished } = await c.read("fabric://automation/runs");
+    const { finished } = await c.read("fabric://automation/traces");
     if (
       Array.from({ length: 32 }, (_, j) => j + 1).every((j) =>
         finished.some(

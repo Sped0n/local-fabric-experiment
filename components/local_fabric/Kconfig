@@ -60,14 +60,14 @@ menu "Local Fabric"
             bool "Enable local state-triggered automation"
             default n
 
-        config FABRIC_AUTOMATION_RUN_HISTORY_CAPACITY
+        config FABRIC_AUTOMATION_TRACE_CAPACITY
             int "Maximum finished automation traces"
             depends on FABRIC_AUTOMATION
             range 1 128
             default 32
             help
-                Number of terminal run summaries in the PSRAM ring. When full, the next
-                finished run replaces the oldest finished record.
+                Number of traces retained in the PSRAM ring. When full, a new trace
+                replaces the oldest trace.
 
         config FABRIC_AUTOMATION_TIMING
             bool "Log synchronized minute batch timings"

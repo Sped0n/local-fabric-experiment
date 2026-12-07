@@ -5,7 +5,7 @@ const { FABRIC_URL: url, FABRIC_TOKEN: token } = process.env;
 if (!url || !token) {
   throw Error("Set FABRIC_URL and FABRIC_TOKEN");
 }
-const c = createClient(token, url);
+const c = createClient(token, url + "/ui/mcp");
 const devices = (await c.read("fabric://devices/state")).devices;
 const match = Object.entries(devices).find(
   ([, d]) =>
@@ -20,7 +20,7 @@ const base = `fabric://devices/${device_id}/endpoints/1/clusters/`,
   on = base + "on_off/properties/on",
   level = base + "level_control/properties/level_percent";
 const action = (cluster, action, args) =>
-    c.call("device.action", {
+    c.call("device.invoke", {
       device_id,
       endpoint_id: 1,
       cluster,

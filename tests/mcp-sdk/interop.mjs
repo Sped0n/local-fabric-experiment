@@ -72,9 +72,9 @@ try {
         const { tools } = await client.listTools({}, options);
         assert(tools.some((t) => t.name === "device.get"));
         const { resources } = await client.listResources({}, options);
-        assert(resources.some((r) => r.uri === "fabric://status"));
-        const status = await read(client, "fabric://status");
-        assert(Number.isInteger(status.uptime_s) && status.uptime_s >= 0);
+        assert(resources.some((r) => r.uri === "fabric://devices/metadata"));
+        const { devices } = await read(client, "fabric://devices/metadata");
+        assert(devices[device_id]);
         const result = await client.callTool(
           { name: "device.get", arguments: { device_id } },
           undefined,
@@ -85,7 +85,7 @@ try {
         assert.equal(detail.device_id, device_id);
         assert(detail.online && detail.endpoints[2]?.clusters.boolean_state);
         console.log(
-          `PASS: SDK discovery, ${tools.length} tools, ${resources.length} resources, status read and device.get`,
+          `PASS: SDK discovery, ${tools.length} tools, ${resources.length} resources, metadata read and device.get`,
         );
       }
       const { value } = await read(client, uri);

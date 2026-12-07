@@ -452,7 +452,7 @@ static void finish_trace(fabric_automation_handle_t a, uint32_t slot, const auto
     rule_t *r = a->slots[slot];
     automation_trace_append(a->trace, start, end_us, r->id, r->title, outcome, reason);
     if (a->changed) {
-        a->changed(a->listener_ctx, FABRIC_AUTOMATION_RUNS);
+        a->changed(a->listener_ctx, FABRIC_AUTOMATION_TRACES);
     }
 }
 static void action_done(void *ctx, uint32_t slot, const automation_trace_start_t *trace, int64_t end_us, esp_err_t err,
@@ -490,7 +490,7 @@ static void describe_value(char *out, size_t n, const cJSON *v, bool clock)
         fabric_utf8_copy(out, n, cJSON_IsTrue(v) ? "true" : cJSON_IsFalse(v) ? "false" : "unknown");
     }
 }
-static void describe_trigger(automation_trace_start_t *run, const invocation_t *c)
+static void describe_trigger(automation_trace_start_t *trace, const invocation_t *c)
 {
     const rule_t *r = c->rule;
     uint32_t changes = 0;
@@ -517,8 +517,8 @@ static void describe_trigger(automation_trace_start_t *run, const invocation_t *
             snprintf(summary, sizeof(summary), "Local clock: %s", now);
         }
     }
-    size_t prefix = changes > 1 ? snprintf(run->trigger, sizeof(run->trigger), "%" PRIu32 " inputs changed: ", changes) : 0;
-    fabric_utf8_copy(run->trigger + prefix, sizeof(run->trigger) - prefix, summary);
+    size_t prefix = changes > 1 ? snprintf(trace->trigger, sizeof(trace->trigger), "%" PRIu32 " inputs changed: ", changes) : 0;
+    fabric_utf8_copy(trace->trigger + prefix, sizeof(trace->trigger) - prefix, summary);
 }
 static bool dispatch_value(fabric_automation_handle_t a, uint32_t slot, rule_t *r, const cJSON *value,
                            const uint32_t *baseline_ids)
@@ -1216,7 +1216,7 @@ esp_err_t fabric_automation_weather_location_set(fabric_automation_handle_t a, c
 {
     return a ? weather_set_location(a->weather, loc) : ESP_ERR_INVALID_ARG;
 }
-static esp_err_t runs_json(fabric_automation_handle_t a, uint32_t id, char **out)
+static esp_err_t traces_json(fabric_automation_handle_t a, uint32_t id, char **out)
 {
     if (!a || !out) {
         return ESP_ERR_INVALID_ARG;
@@ -1226,13 +1226,13 @@ static esp_err_t runs_json(fabric_automation_handle_t a, uint32_t id, char **out
     xSemaphoreGive(a->mutex);
     return err;
 }
-esp_err_t fabric_automation_run_list(fabric_automation_handle_t a, char **out)
+esp_err_t fabric_automation_trace_list(fabric_automation_handle_t a, char **out)
 {
-    return runs_json(a, 0, out);
+    return traces_json(a, 0, out);
 }
-esp_err_t fabric_automation_run_read(fabric_automation_handle_t a, uint32_t id, char **out)
+esp_err_t fabric_automation_trace_read(fabric_automation_handle_t a, uint32_t id, char **out)
 {
-    return id ? runs_json(a, id, out) : ESP_ERR_INVALID_ARG;
+    return id ? traces_json(a, id, out) : ESP_ERR_INVALID_ARG;
 }
 void fabric_automation_listener_set(fabric_automation_handle_t a, fabric_automation_listener_cb_t notify, void *user_ctx)
 {

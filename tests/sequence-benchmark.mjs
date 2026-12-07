@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createClient } from "../components/http_server/web/mcp.js";
 const { FABRIC_URL: url, FABRIC_TOKEN: token } = process.env;
 assert(url && token, "set FABRIC_URL and FABRIC_TOKEN");
-const client = createClient(token, url),
+const client = createClient(token, url + "/mcp"),
   rules = () => client.read("fabric://automation/rules"),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 assert.equal((await rules()).length, 0, "requires an empty test board");
@@ -26,7 +26,7 @@ try {
   let last = 0,
     batches = 0;
   while (batches < 3 && Date.now() - start < 260000) {
-    const { finished } = await client.read("fabric://automation/runs");
+    const { finished } = await client.read("fabric://automation/traces");
     const batch = finished.filter(
       (r) =>
         r.id > last && r.outcome === "completed" && ids.includes(r.rule_id),

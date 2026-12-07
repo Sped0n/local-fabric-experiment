@@ -1,4 +1,5 @@
 #include "mcp.h"
+#include "esp_check.h"
 #include <inttypes.h>
 #include <limits.h>
 #include <math.h>
@@ -94,7 +95,7 @@ char *mcp_text_reply(const char *id, const char *const prefix[], size_t count, c
 }
 esp_err_t mcp_error(httpd_req_t *r, const char *id, int32_t code, const char *message)
 {
-    char error[180]; // Messages here are static, not request data.
+    char error[180]; // Messages contain fixed text and, optionally, a formatted numeric ID.
     snprintf(error, sizeof(error), "{\"code\":%" PRId32 ",\"message\":\"%s\"}", code, message);
     httpd_resp_set_status(r, code == -32601 ? "404 Not Found" : "400 Bad Request");
     const char *part = error;
@@ -181,10 +182,11 @@ static esp_err_t dispatch(httpd_req_t *r, const cJSON *obj, const char *id)
         httpd_resp_set_status(r, "202 Accepted");
         return httpd_resp_send(r, NULL, 0);
     }
+    bool web_ui = r->user_ctx != NULL;
     if (!strcmp(method, "subscriptions/listen")) {
-        return mcp_subscriptions_listen(r, id, params);
+        return mcp_subscriptions_listen(r, id, params, web_ui);
     }
-    return mcp_catalog_request(r, id, method, params);
+    return mcp_catalog_request(r, id, method, params, web_ui);
 }
 // Bound recursion before cJSON enters its parser on the HTTP server stack.
 static bool shallow_json(const char *s, size_t len)
@@ -278,13 +280,14 @@ static esp_err_t route(httpd_req_t *r)
 esp_err_t fabric_http_mcp_start(httpd_handle_t server, fabric_handle_t fabric, fabric_automation_handle_t automation)
 {
     mcp_catalog_init(fabric, automation);
-    const httpd_method_t methods[] = {HTTP_POST, HTTP_GET, HTTP_DELETE};
-    for (size_t i = 0; i < 3; i++) {
-        httpd_uri_t uri = {.uri = "/mcp", .method = methods[i], .handler = route};
-        esp_err_t err = httpd_register_uri_handler(server, &uri);
-        if (err != ESP_OK) {
-            return err;
-        }
+    // The UI gets the full catalog. Both routes require the same bearer credential.
+    static bool web_ui = true;
+    const httpd_uri_t routes[] = {
+        {.uri = "/mcp", .method = HTTP_ANY, .handler = route},
+        {.uri = "/ui/mcp", .method = HTTP_ANY, .handler = route, .user_ctx = &web_ui},
+    };
+    for (size_t i = 0; i < sizeof(routes) / sizeof(routes[0]); i++) {
+        ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &routes[i]), "mcp", "register endpoint");
     }
     return mcp_subscriptions_start(fabric, automation);
 }

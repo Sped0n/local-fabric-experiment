@@ -21,7 +21,7 @@ static esp_err_t post(const char *body, const char *method, const char *name)
 {
     esp_http_client_config_t cfg = {.host = "127.0.0.1",
                                     .port = 80,
-                                    .path = "/mcp",
+                                    .path = "/ui/mcp",
                                     .method = HTTP_METHOD_POST,
                                     .timeout_ms = 5000,
                                     .disable_auto_redirect = true,
