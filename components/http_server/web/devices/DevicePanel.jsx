@@ -102,7 +102,7 @@ export function DevicePanel(p) {
             </p>
           }
         >
-          {(d) => <DeviceDetail device={d} />}
+          {(d) => <DeviceDetail device={d} features={p.features} />}
         </Show>
       </Show>
     </section>

@@ -1,0 +1,305 @@
+@reference "tailwindcss";
+
+@layer components {
+  .editor h1 {
+    font-size: 1.35rem;
+    letter-spacing: -0.025em;
+  }
+  .rule-list a {
+    display: grid;
+    align-items: center;
+    text-decoration: none;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    gap: 0.7rem;
+    padding: 0.9rem 0.25rem;
+  }
+  .rule-icon {
+    display: grid;
+    place-items: center;
+    width: 2.2rem;
+    height: 2.2rem;
+    border-radius: 50%;
+    background: #2b2736;
+    color: #c2a9d8;
+  }
+  .rule-list-name {
+    display: flex;
+    flex-direction: column;
+  }
+  .rule-list-name small {
+    font-size: 0.76rem;
+  }
+  .rule-list a > svg {
+    width: 1rem;
+    color: var(--dim);
+  }
+  .rule-list a:hover strong {
+    text-decoration: underline;
+  }
+  .rule-list li {
+    border-bottom: 1px solid var(--line);
+  }
+  .rule-state {
+    font-size: 0.75rem;
+    color: var(--dim);
+    padding: 0.1rem 0.5rem;
+    border-radius: 99px;
+    background: var(--hover);
+  }
+  .rule-state[data-enabled="true"] {
+    color: #9de5b9;
+    background: #22362e;
+  }
+  .rules {
+    max-width: 54rem;
+    margin-inline: auto;
+  }
+  .page[data-page="automation"] {
+    max-width: 58rem;
+    margin-inline: auto;
+  }
+  .editor form {
+    display: block;
+  }
+  .rule-identity {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.65rem;
+    padding: 0.2rem 0 1rem;
+  }
+  .rule-heading {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+  }
+  .rename-rule {
+    border: 0;
+    background: transparent;
+    color: var(--dim);
+    padding: 0.1rem 0.3rem;
+    font-size: 0.78rem;
+  }
+  .title-input {
+    grid-column: 1/-1;
+    max-width: 36rem;
+    width: 100%;
+  }
+  .enable-rule input {
+    appearance: none;
+    position: relative;
+    width: 2.1rem;
+    height: 1.2rem;
+    border-radius: 1rem;
+    padding: 0;
+    background: var(--hover);
+    cursor: pointer;
+  }
+  .enable-rule input::after {
+    content: "";
+    display: block;
+    background: var(--dim);
+    height: 0.78rem;
+    width: 0.78rem;
+    border-radius: 50%;
+    margin: 0.14rem;
+  }
+  .enable-rule input:checked {
+    background: #243c32;
+    border-color: #375546;
+  }
+  .enable-rule input:checked::after {
+    background: #9de5b9;
+    transform: translateX(0.9rem);
+  }
+  .enable-rule {
+    display: flex;
+    align-items: center;
+    flex-direction: row;
+    gap: 0.45rem;
+    min-height: 2.4rem;
+  }
+  .editor form > fieldset {
+    position: relative;
+    border: 0;
+    border-top: 1px solid var(--line);
+    border-radius: 0;
+    padding: 0.65rem 0 0.85rem 7.25rem;
+    min-height: 3.9rem;
+    margin: 0;
+  }
+  .editor form > fieldset > legend {
+    position: absolute;
+    top: 0.6rem;
+    left: 0;
+    width: 7.25rem;
+    line-height: 2.25rem;
+    font-size: 0.95rem;
+    padding: 0;
+  }
+  .editor form > fieldset > small {
+    display: block;
+    line-height: 1.5;
+  }
+  .conditions > select {
+    margin-bottom: 0.5rem;
+  }
+  .rule-entry {
+    position: relative;
+    margin: 0 0 0.35rem;
+  }
+  .rule-entry:has(.remove-row) summary {
+    padding-inline-end: 3.25rem;
+  }
+  .remove-row {
+    position: absolute;
+    inset-block-start: 1px;
+    inset-inline-end: 1px;
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    color: var(--dim);
+  }
+  .remove-row svg {
+    width: 1rem;
+  }
+  .rule-row {
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--surface);
+  }
+  .rule-summary {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .rule-row summary {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    list-style: none;
+    color: var(--ink);
+    font-size: 0.9rem;
+    font-weight: 500;
+    min-height: 2.75rem;
+    padding: 0.56rem 0.75rem;
+    cursor: pointer;
+  }
+  .rule-row summary::-webkit-details-marker {
+    display: none;
+  }
+  .rule-row summary::after {
+    content: "›";
+    font-size: 1.1rem;
+    line-height: 1;
+    color: var(--dim);
+    margin-left: auto;
+  }
+  .rule-row[open] > summary::after {
+    transform: rotate(90deg);
+  }
+  .rule-row[open] > summary {
+    border-bottom: 1px solid var(--line);
+  }
+  .rule-row fieldset {
+    border: 0;
+    margin: 0;
+    padding: 0.7rem;
+    display: flex;
+    align-items: end;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+  }
+  .rule-row label {
+    flex: 1 1 9rem;
+  }
+  .rule-row label[hidden] {
+    display: none;
+  }
+  .rule-row button {
+    font-size: 0.8rem;
+  }
+  .step-number {
+    font: 600 0.74rem/1.5 system-ui;
+    text-align: center;
+    min-width: 1.35rem;
+    border-radius: 5px;
+    background: var(--hover);
+    color: var(--dim);
+  }
+  .add-row {
+    min-height: 2.25rem;
+    border: 0;
+    background: transparent;
+    color: var(--dim);
+    font-size: 0.84rem;
+    padding: 0.3rem 0.5rem;
+  }
+  .add-row::before {
+    content: "+ ";
+    color: #ff8881;
+  }
+  .editor-footer,
+  .advanced-body {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    flex-wrap: wrap;
+  }
+  .editor-footer {
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--line);
+  }
+  .editor-footer a,
+  .advanced summary,
+  .traces summary {
+    font-size: 0.84rem;
+    color: var(--dim);
+  }
+  .advanced-body {
+    padding: 0.65rem 0;
+    align-items: end;
+  }
+  .advanced-body details {
+    width: 100%;
+  }
+  .lua-body {
+    margin: 0.6rem 0;
+  }
+  [data-then-step] > div,
+  .days {
+    @apply flex flex-wrap items-center gap-1.5;
+  }
+  .days {
+    grid-column: 1/-1;
+  }
+  .days button {
+    @apply min-w-9 px-1;
+  }
+  @media (max-width: 639.98px) {
+    .editor form > fieldset > legend {
+      width: 4.6rem;
+    }
+    .editor form > fieldset {
+      padding-left: 4.6rem;
+    }
+    .rule-row fieldset {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .rule-row label {
+      flex: 0 1 auto;
+    }
+    .rule-state {
+      font-size: 0.68rem;
+    }
+  }
+  .traces .history li {
+    padding-block: 0.25rem;
+  }
+}

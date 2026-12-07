@@ -11,4 +11,4 @@ esp_err_t fabric_http_settings_start(httpd_handle_t server);
 void fabric_http_revoke_streams(void);
 bool fabric_http_origin_ok(httpd_req_t *req);
 bool fabric_http_authorized(httpd_req_t *req);
-esp_err_t fabric_http_web_start(httpd_handle_t server);
+esp_err_t fabric_http_web_start(httpd_handle_t server, bool automation);

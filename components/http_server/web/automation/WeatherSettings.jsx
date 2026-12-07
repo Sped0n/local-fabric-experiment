@@ -1,5 +1,6 @@
 import { For, Show, createSignal } from "solid-js";
-import { attempt, mcp, weather } from "./connection.js";
+import { attempt, mcp } from "../connection.js";
+import { weather } from "./state.js";
 
 import { weatherFields } from "./weather.js";
 export function WeatherSettings() {

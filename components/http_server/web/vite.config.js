@@ -1,15 +1,19 @@
 import { defineConfig } from "vite";
 import solid from "@solidjs/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
+
 export default defineConfig({
   plugins: [solid(), tailwindcss()],
+  base: "/assets/",
   build: {
-    lib: {
-      entry: "app.jsx",
-      formats: ["es"],
-      fileName: () => "ui.js",
-      cssFileName: "ui",
-    },
     target: "es2020",
+    rolldownOptions: {
+      input: { shell: "app.jsx" },
+      output: {
+        entryFileNames: "[name].js",
+        chunkFileNames: "[name].js",
+        assetFileNames: "[name][extname]",
+      },
+    },
   },
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { restoreSteps, savedRule } from "../components/http_server/web/rules/compile.js";
+import { restoreSteps, savedRule } from "../components/http_server/web/automation/compile.js";
 
 const door = {
     device: 7,

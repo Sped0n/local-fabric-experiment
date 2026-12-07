@@ -91,6 +91,7 @@ function editRule(script, ...args) {
 let installed = false;
 async function login(remember = false) {
   await cmd("/url", { url });
+  await until(() => js("return !!document.forms[0]?.secret"), "login form");
   await js(
     `const f=document.forms[0];
      if (!f?.secret || f.remember.checked) throw Error("expected opt-in login");

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build && gzip -n -9 -c dist/ui.js > ../ui.js.gz && gzip -n -9 -c dist/ui.css > ../ui.css.gz"
+    "build": "vite build && gzip -n -9 -k -f dist/*.js dist/*.css && mv dist/*.gz ../artifacts/"
   },
   "dependencies": {
     "@solidjs/web": "2.0.0",

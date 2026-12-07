@@ -1,5 +1,5 @@
 import { For, Show, createSignal } from "solid-js";
-import { matterNodes, deviceState, attempt, mcp, rules } from "../connection.js";
+import { matterNodes, deviceState, attempt, mcp } from "../connection.js";
 import { DeviceActivity } from "../DeviceActivity.jsx";
 import { EndpointControls } from "./EndpointControls.jsx";
 import { deviceCommands } from "./commands.js";
@@ -25,11 +25,9 @@ export function DeviceDetail(p) {
             {d.room || "Unassigned"}
           </p>
         </div>
-        <Show when={rules()}>
-          <a class="action-link" href={"#automation/new/" + d.device_id}>
-            Create automation
-          </a>
-        </Show>
+        <For each={p.features}>{(feature) =>
+          feature.DeviceAction && <feature.DeviceAction deviceId={d.device_id} />
+        }</For>
       </header>
       <div class="detail-columns">
         <section class="control-pane" aria-busy={commands.sending()}>

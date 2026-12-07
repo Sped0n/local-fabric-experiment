@@ -1,5 +1,5 @@
 import { render } from "@solidjs/web";
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createSignal } from "solid-js";
 import {
   attempt,
   clearToken,
@@ -9,16 +9,12 @@ import {
   matterNodes,
   mcp,
   notice,
-  rules,
   setNotice,
   status,
   token,
-  weather,
 } from "./connection.js";
 import { DevicePanel } from "./devices/DevicePanel.jsx";
 import { DeviceActivity } from "./DeviceActivity.jsx";
-import { RuleEditor } from "./rules/RuleEditor.jsx";
-import { WeatherSettings } from "./WeatherSettings.jsx";
 import { StatusPage } from "./StatusPage.jsx";
 import { Shell } from "./Shell.jsx";
 import "./styles.css";
@@ -106,9 +102,7 @@ function SettingsPage(p) {
   }
   return (
     <section>
-      <Show when={weather()}>
-        <WeatherSettings />
-      </Show>
+      <For each={p.features}>{(feature) => feature.Settings && <feature.Settings />}</For>
       <button
         disabled={link() !== "Live" || rotating()}
         onClick={() => attempt(rotate)}
@@ -175,38 +169,38 @@ function Commissioning() {
   );
 }
 function Pages(p) {
-  // Keep an opened editor mounted: visiting Activity must not discard an unsaved rule.
-  const openedEditor = createMemo((open) => open || p.page === "automation");
   return (
     <>
       <Show when={p.page === "status"}>
         <StatusPage />
       </Show>
       <Show when={p.page === "settings"}>
-        <SettingsPage onReplace={p.onReplace} />
+        <SettingsPage features={p.features} onReplace={p.onReplace} />
       </Show>
       <Show when={p.page === "devices" && p.detail === "pair"}>
         <Commissioning />
       </Show>
       <div hidden={p.page !== "devices" || p.detail === "pair"}>
-        <DevicePanel
+        <DevicePanel features={p.features}
           detail={p.page === "devices" && p.detail !== "pair" ? p.detail : null}
         />
       </div>
       <Show when={p.page === "activity"}>
         <DeviceActivity />
       </Show>
-      <Show when={openedEditor() && rules()}>
-        <div hidden={p.page !== "automation"}>
-          <RuleEditor route={p.ruleRoute} visible={p.page === "automation"} />
-        </div>
-      </Show>
+      <For each={p.features}>{(feature) => (
+        <Show when={p.routes[feature.id]()}>
+          <div hidden={p.page !== feature.id}>
+            <feature.Page route={p.routes[feature.id]()} visible={p.page === feature.id} />
+          </div>
+        </Show>
+      )}</For>
     </>
   );
 }
-function App() {
+function App(p) {
   const [replacement, setReplacement] = createSignal("");
-  connect();
+  connect(p.features);
   return (
     <Show
       when={token()}
@@ -214,12 +208,13 @@ function App() {
         <Login replacement={replacement()} dismiss={() => setReplacement("")} />
       }
     >
-      <Shell>
-        {(page, detail, ruleRoute) => (
+      <Shell features={p.features}>
+        {(page, detail, routes) => (
           <Pages
             page={page()}
             detail={detail()}
-            ruleRoute={ruleRoute()}
+            features={p.features}
+            routes={routes}
             onReplace={setReplacement}
           />
         )}
@@ -227,4 +222,18 @@ function App() {
     </Show>
   );
 }
-render(App, document.getElementById("app"));
+async function start() {
+  const response = await fetch("/ui/features", { cache: "no-store" });
+  if (!response.ok) {
+    throw Error("HTTP " + response.status);
+  }
+  const enabled = await response.json();
+  const features = [];
+  if (enabled.includes("automation")) {
+    features.push((await import("./automation/automation.jsx")).default);
+  }
+  render(() => <App features={features} />, document.getElementById("app"));
+}
+start().catch((error) => {
+  document.getElementById("app").textContent = "Could not load the Web UI: " + error.message;
+});

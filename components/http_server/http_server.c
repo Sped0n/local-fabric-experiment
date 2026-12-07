@@ -141,13 +141,13 @@ esp_err_t fabric_http_start(fabric_handle_t handle, fabric_automation_handle_t a
     ESP_RETURN_ON_ERROR(fabric_http_access_init(), "http", "load board access token");
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.stack_size = 16384;
-    config.max_uri_handlers = 7;
+    config.max_uri_handlers = 9;
     config.lru_purge_enable = true;
     config.max_open_sockets = 10;
     config.uri_match_fn = httpd_uri_match_wildcard;
     httpd_handle_t server;
     ESP_RETURN_ON_ERROR(httpd_start(&server, &config), "http", "start");
-    esp_err_t err = fabric_http_web_start(server);
+    esp_err_t err = fabric_http_web_start(server, automation != NULL);
     if (err == ESP_OK) {
         err = fabric_http_settings_start(server);
     }

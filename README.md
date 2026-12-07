@@ -20,7 +20,9 @@ The UI opens on **Matter → Devices**. Tiles show a summary and at most one qui
 
 Device presentations live in `components/http_server/web/devices/types/`. To add a type, define its summary, optional quick action and ordered detail controls in a module and register it in `types/index.js`. Detail controls bind only to the endpoint’s reported properties and supported commands. Unmapped properties and actions use the schema-based controls.
 
-The UI is embedded in the firmware. For frontend changes, run `pnpm install --frozen-lockfile && pnpm run build` in `components/http_server/web` and rebuild the firmware. Firmware builds consume `ui.js.gz` and `ui.css.gz`; Vite compiles SolidJS and Tailwind on the host. No CDN or on-board compiler is required.
+The firmware embeds the prebuilt files in `components/http_server/artifacts/`; `idf.py build` does not need Node. The shell contains System and Matter. `CONFIG_FABRIC_AUTOMATION` additionally embeds the automation JS and CSS. At startup the browser reads `/ui/features` and loads automation only if its service is available. Its rule editor, weather settings and resource subscriptions live together in `web/automation/` and use the shell’s MCP connection.
+
+After a frontend change, run `pnpm install --frozen-lockfile && pnpm run build` in `components/http_server/web`, commit the rebuilt artifacts with their sources, and rebuild the firmware. One frontend build produces assets for both configurations.
 
 A Matter factory reset does not erase Local Fabric’s NVS namespaces: `lf_core` (controller identity and node list), `lf_dmgr` (device IDs, names, rooms), or `automation` on the `rules` partition. There is no public Local Fabric factory-reset operation.
 

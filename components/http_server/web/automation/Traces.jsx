@@ -52,7 +52,7 @@ function Feed(p) {
           }
         >
           {(r) => (
-            <li class="border-b border-divider py-1">
+            <li>
               <strong>
                 Trace #{r.id} · {r.title || "Untitled automation"} · {r.outcome}
               </strong>{" "}

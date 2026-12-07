@@ -1,16 +1,14 @@
 import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
-import { link, notice, rules } from "./connection.js";
+import { link, notice } from "./connection.js";
 import { Toast } from "./Toast.jsx";
 
-const pages = {
+const basePages = {
   status: "System Status",
   settings: "System Settings",
   devices: "Devices",
   activity: "Activity",
-  automation: "Automation",
 };
 const system = ["status", "settings"];
-const matter = ["devices", "activity", "automation"];
 const icons = {
   status: "M3 4h18v13H3z M8 21h8 M12 17v4",
   settings:
@@ -42,19 +40,23 @@ export function Shell(p) {
   const [hash, setHash] = createSignal(route());
   const [collapsed, setCollapsed] = createSignal(false);
   const [matterOpen, setMatterOpen] = createSignal(true);
-  const automation = () => rules() != null;
+  const pages = { ...basePages };
+  const matter = ["devices", "activity"];
+  // Retain the last route so returning to a feature preserves an open editor.
+  const routes = {};
+  for (const feature of p.features) {
+    pages[feature.id] = feature.title;
+    matter.push(feature.id);
+    routes[feature.id] = createMemo((previous) =>
+      hash().split("/")[0] === feature.id ? hash() : previous,
+    );
+  }
   const section = () => hash().split("/")[0];
-  const page = () =>
-    Object.hasOwn(pages, section()) &&
-    (section() !== "automation" || automation())
-      ? section()
-      : "devices";
+  const page = () => Object.hasOwn(pages, section()) ? section() : "devices";
+  const detail = () => section() === page() ? hash().split("/")[1] : null;
   let drawer,
     main,
     gridScroll = 0;
-  const ruleRoute = createMemo((previous) =>
-    section() === "automation" ? hash() : previous || "automation",
-  );
   const navigate = () => {
     if (page() === "devices" && !hash().includes("/")) {
       gridScroll = main.scrollTop;
@@ -88,10 +90,7 @@ export function Shell(p) {
     function navLink(id, nested) {
       return (
         <a
-          href={
-            "#" +
-            (id === "automation" && page() !== "automation" ? ruleRoute() : id)
-          }
+          href={"#" + (page() !== id ? routes[id]?.() || id : id)}
           aria-current={page() === id ? "page" : undefined}
           title={pages[id]}
           onClick={() => {
@@ -129,9 +128,7 @@ export function Shell(p) {
         </button>
         <Show when={!compact() && matterOpen()}>
           <div class="subnav">
-            <For
-              each={matter.filter((id) => id !== "automation" || automation())}
-            >
+            <For each={matter}>
               {(id) => navLink(id, true)}
             </For>
           </div>
@@ -189,13 +186,13 @@ export function Shell(p) {
           <div class="content-wrap">
             <output aria-live="polite">{notice()}</output>
             <section class="page" data-page={page()}>
-              <Show when={page() !== "devices" && page() !== "automation"}>
+              <Show when={page() !== "devices" && !Object.hasOwn(routes, page())}>
                 <div class="page-header">
                   <h1>{pages[page()]}</h1>
                 </div>
               </Show>
               <div class="page-body">
-                {p.children(page, () => hash().split("/")[1], ruleRoute)}
+                {p.children(page, detail, routes)}
               </div>
             </section>
           </div>

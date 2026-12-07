@@ -1,10 +1,11 @@
 import { createSignal, createMemo, For, Show } from "solid-js";
-import { rules, setRules, hooks, mcp } from "../connection.js";
+import { mcp } from "../connection.js";
+import { rules, setRules, hooks } from "./state.js";
 import { showToast } from "../Toast.jsx";
 import { Glyph } from "../Glyph.jsx";
 import { parameters } from "../fields.jsx";
 import { describePath, pathKey, paths } from "./PropertyFields.jsx";
-import { weatherFields } from "../weather.js";
+import { weatherFields } from "./weather.js";
 import { WatchFields } from "./WatchFields.jsx";
 import { ConditionFields } from "./ConditionFields.jsx";
 import { restoreSteps, savedRule } from "./compile.js";

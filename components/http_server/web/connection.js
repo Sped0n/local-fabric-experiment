@@ -21,15 +21,11 @@ const [devices, setDevices] = createStore([]),
   [deviceState, setDeviceState] = createStore({}),
   [matterNodes, setMatterNodes] = createSignal([]),
   [status, setStatus] = createSignal(null),
-  [weather, setWeather] = createSignal(null),
-  [deviceActivity, setDeviceActivity] = createSignal(null),
-  [rules, setRules] = createSignal(null),
-  [hooks, setHooks] = createSignal([]);
+  [deviceActivity, setDeviceActivity] = createSignal(null);
 
-const resources = {
+const baseResources = {
   "fabric://status": setStatus,
   "fabric://matter/nodes": setMatterNodes,
-  "fabric://automation/weather": setWeather,
   "fabric://devices/metadata": ({ devices }) =>
     setDevices(
       reconcile(
@@ -42,8 +38,6 @@ const resources = {
     ),
   "fabric://devices/state": (s) => setDeviceState(reconcile(s.devices)),
   "fabric://devices/activity": setDeviceActivity,
-  "fabric://automation/hooks": setHooks,
-  "fabric://automation/rules": setRules,
 };
 
 function login(secret, remember) {
@@ -91,17 +85,18 @@ async function attempt(fn) {
   }
 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-function connect() {
+function connect(features) {
+  const resources = Object.assign({}, baseResources, ...features.map((f) => f.resources));
   createEffect(token, (secret) => {
     if (!secret) {
       setDevices(reconcile([]));
       setDeviceState(reconcile({}));
       setStatus(null);
       setMatterNodes([]);
-      setRules(null);
       setDeviceActivity(null);
-      setWeather(null);
-      setHooks([]);
+      for (const feature of features) {
+        feature.reset();
+      }
       return;
     }
     const abort = new AbortController();
@@ -162,12 +157,8 @@ export {
   matterNodes,
   deviceState,
   deviceActivity,
-  rules,
-  setRules,
-  hooks,
   attempt,
   status,
-  weather,
   refreshStatus,
   connect,
 };
